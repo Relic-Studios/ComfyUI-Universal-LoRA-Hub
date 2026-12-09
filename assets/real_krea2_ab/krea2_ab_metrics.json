@@ -1,0 +1,93 @@
+{
+  "test1_photoreal_4lora": {
+    "frames": 1,
+    "resolution": "1024x1024",
+    "baseline_naive": {
+      "highlight_clip_pct": 1.637,
+      "shadow_crush_pct": 0.101,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 8527.8,
+      "laplacian_sharpness": 6.361,
+      "dynamic_range_std": 0.2628,
+      "temporal_jump_l1": 0.0
+    },
+    "universal_lora_hub": {
+      "highlight_clip_pct": 2.164,
+      "shadow_crush_pct": 1.072,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 550.3,
+      "laplacian_sharpness": 1.904,
+      "dynamic_range_std": 0.2807,
+      "temporal_jump_l1": 0.0
+    },
+    "delta": {
+      "mean_l1_diff": 0.28504,
+      "max_pixel_diff": 0.99608,
+      "highlight_clip_pct_delta": 0.527,
+      "speckle_ppm_delta": -7977.5
+    },
+    "time_naive_s": 7.57,
+    "time_hub_s": 11.2,
+    "time_filter_s": 10.76
+  },
+  "test2_stylized_4lora": {
+    "frames": 1,
+    "resolution": "1024x1024",
+    "baseline_naive": {
+      "highlight_clip_pct": 0.103,
+      "shadow_crush_pct": 10.131,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 2725.6,
+      "laplacian_sharpness": 4.532,
+      "dynamic_range_std": 0.168,
+      "temporal_jump_l1": 0.0
+    },
+    "universal_lora_hub": {
+      "highlight_clip_pct": 0.024,
+      "shadow_crush_pct": 0.0,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 536.9,
+      "laplacian_sharpness": 3.072,
+      "dynamic_range_std": 0.1458,
+      "temporal_jump_l1": 0.0
+    },
+    "delta": {
+      "mean_l1_diff": 0.13844,
+      "max_pixel_diff": 0.98824,
+      "highlight_clip_pct_delta": -0.079,
+      "speckle_ppm_delta": -2188.7
+    },
+    "time_naive_s": 5.51,
+    "time_hub_s": 12.18
+  },
+  "test3_4step_turbo": {
+    "frames": 1,
+    "resolution": "1024x1024",
+    "baseline_naive": {
+      "highlight_clip_pct": 0.051,
+      "shadow_crush_pct": 7.11,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 1437.2,
+      "laplacian_sharpness": 3.856,
+      "dynamic_range_std": 0.2156,
+      "temporal_jump_l1": 0.0
+    },
+    "universal_lora_hub": {
+      "highlight_clip_pct": 0.106,
+      "shadow_crush_pct": 4.166,
+      "oversat_pct": 0.0,
+      "speckle_ppm": 701.0,
+      "laplacian_sharpness": 2.457,
+      "dynamic_range_std": 0.1941,
+      "temporal_jump_l1": 0.0
+    },
+    "delta": {
+      "mean_l1_diff": 0.15237,
+      "max_pixel_diff": 0.96863,
+      "highlight_clip_pct_delta": 0.055,
+      "speckle_ppm_delta": -736.2
+    },
+    "time_naive_s": 3.51,
+    "time_hub_s": 8.3
+  }
+}

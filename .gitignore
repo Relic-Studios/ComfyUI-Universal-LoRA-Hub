@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+*.safetensors
+*.pt
+*.ckpt
+universal_lora_hub_exports/
+.DS_Store
+Thumbs.db

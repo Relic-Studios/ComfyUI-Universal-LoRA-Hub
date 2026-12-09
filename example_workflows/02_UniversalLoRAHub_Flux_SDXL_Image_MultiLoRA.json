@@ -1,0 +1,87 @@
+{
+  "last_node_id": 5,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "pos": [60, 140],
+      "size": [320, 98],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        { "name": "MODEL", "type": "MODEL", "links": [1], "slot_index": 0 },
+        { "name": "CLIP", "type": "CLIP", "links": [2], "slot_index": 1 },
+        { "name": "VAE", "type": "VAE", "links": [], "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "CheckpointLoaderSimple" },
+      "widgets_values": ["flux1-dev-fp8.safetensors"]
+    },
+    {
+      "id": 2,
+      "type": "UniversalLoRAHub",
+      "pos": [440, 80],
+      "size": [420, 820],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        { "name": "model", "type": "MODEL", "link": 1 },
+        { "name": "clip", "type": "CLIP", "link": 2 },
+        { "name": "schedule_override", "type": "LORA_HUB_SCHEDULE", "link": null }
+      ],
+      "outputs": [
+        { "name": "model", "type": "MODEL", "links": [], "slot_index": 0 },
+        { "name": "clip", "type": "CLIP", "links": [], "slot_index": 1 },
+        { "name": "hub_report", "type": "STRING", "links": [], "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "UniversalLoRAHub" },
+      "widgets_values": [
+        "balanced",
+        "Hyper-FLUX.1-dev-8steps-lora.safetensors", 1.0,
+        "none", 1.0, "motion",
+        "none", 1.0, "motion",
+        "character_identity_v2.safetensors", 1.1, "style",
+        "editorial_film_style.safetensors", 0.85, "style",
+        "none", 1.0, "style",
+        "cinematic_lighting_slider.safetensors", 0.9, "vfx",
+        "film_grain_detail.safetensors", 0.6, "vfx",
+        "none", 1.0, "auto",
+        true,
+        false,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        "auto",
+        false,
+        "adapted_flux_stack.safetensors"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "Note",
+      "pos": [920, 80],
+      "size": [340, 170],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "Universal LoRA Hub — Flux / SDXL / Qwen-Image Multi-LoRA\n\n- Works identically on 4-step Hyper/DMD2 AND standard 20-50 step schedules (auto-adapts via live sample_sigmas).\n- Need extreme 2.5x-3.5x stylized push? Switch preset to `unleashed` or push sliders up to +4.0 without nanny clamping!"
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "MODEL"],
+    [2, 1, 1, 2, 1, "CLIP"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": { "scale": 0.9, "offset": [0, 0] }
+  },
+  "version": 0.4
+}

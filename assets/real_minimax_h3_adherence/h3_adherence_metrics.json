@@ -1,0 +1,243 @@
+{
+  "render_times_sec": {
+    "v1_cyan_shrine": {
+      "base": 27.24,
+      "naive": 18.05,
+      "hub_sourcefree": 89.31,
+      "hub_sidecar": 83.24
+    },
+    "v2_gold_snow_standoff": {
+      "base": 22.03,
+      "naive": 16.02,
+      "hub_sidecar": 87.08
+    },
+    "v3_emerald_daylight_orbit": {
+      "base": 22.03,
+      "naive": 16.09,
+      "hub_sidecar": 86.09
+    }
+  },
+  "variations": {
+    "v1_cyan_shrine": {
+      "l1_naive_vs_base": 0.2076,
+      "l1_hub_vs_base": 0.212,
+      "effect_retention_ratio": 1.021,
+      "motion_energy": {
+        "base": 0.0381,
+        "naive": 0.0616,
+        "hub": 0.061
+      },
+      "shadow_crush_pct": {
+        "base": 7.074,
+        "naive": 5.932,
+        "hub": 3.856
+      },
+      "speckle_ppm": {
+        "base": 1026.4,
+        "naive": 1697.3,
+        "hub": 1714.5
+      },
+      "palette": {
+        "base": {
+          "mean_luma": 0.2203,
+          "mean_rgb": [
+            0.2771,
+            0.2085,
+            0.17
+          ],
+          "cyan_pct": 1.22,
+          "emerald_pct": 0.6,
+          "gold_pct": 1.35,
+          "fire_red_pct": 8.85,
+          "snow_bright_pct": 4.71
+        },
+        "naive": {
+          "mean_luma": 0.1916,
+          "mean_rgb": [
+            0.183,
+            0.1927,
+            0.2057
+          ],
+          "cyan_pct": 3.71,
+          "emerald_pct": 0.01,
+          "gold_pct": 0.09,
+          "fire_red_pct": 3.58,
+          "snow_bright_pct": 2.81
+        },
+        "hub": {
+          "mean_luma": 0.2308,
+          "mean_rgb": [
+            0.232,
+            0.2307,
+            0.2284
+          ],
+          "cyan_pct": 4.32,
+          "emerald_pct": 0.46,
+          "gold_pct": 0.33,
+          "fire_red_pct": 6.06,
+          "snow_bright_pct": 3.48
+        }
+      },
+      "sourcefree_vs_sidecar": {
+        "l1_sf_vs_base": 0.2049,
+        "l1_sidecar_vs_sf": 0.118,
+        "sf_shadow_crush_pct": 6.101,
+        "sidecar_shadow_crush_pct": 3.856,
+        "sf_motion": 0.0627,
+        "sidecar_motion": 0.061
+      }
+    },
+    "v2_gold_snow_standoff": {
+      "l1_naive_vs_base": 0.228,
+      "l1_hub_vs_base": 0.245,
+      "effect_retention_ratio": 1.075,
+      "motion_energy": {
+        "base": 0.0472,
+        "naive": 0.0756,
+        "hub": 0.0708
+      },
+      "shadow_crush_pct": {
+        "base": 0.01,
+        "naive": 0.726,
+        "hub": 0.255
+      },
+      "speckle_ppm": {
+        "base": 350.3,
+        "naive": 780.9,
+        "hub": 1149.3
+      },
+      "palette": {
+        "base": {
+          "mean_luma": 0.3691,
+          "mean_rgb": [
+            0.337,
+            0.3738,
+            0.4165
+          ],
+          "cyan_pct": 3.53,
+          "emerald_pct": 0.0,
+          "gold_pct": 0.09,
+          "fire_red_pct": 0.12,
+          "snow_bright_pct": 19.55
+        },
+        "naive": {
+          "mean_luma": 0.3742,
+          "mean_rgb": [
+            0.3098,
+            0.3853,
+            0.4541
+          ],
+          "cyan_pct": 8.29,
+          "emerald_pct": 0.0,
+          "gold_pct": 0.04,
+          "fire_red_pct": 0.02,
+          "snow_bright_pct": 8.98
+        },
+        "hub": {
+          "mean_luma": 0.3987,
+          "mean_rgb": [
+            0.3338,
+            0.4105,
+            0.4728
+          ],
+          "cyan_pct": 7.26,
+          "emerald_pct": 0.32,
+          "gold_pct": 0.15,
+          "fire_red_pct": 0.1,
+          "snow_bright_pct": 12.7
+        }
+      }
+    },
+    "v3_emerald_daylight_orbit": {
+      "l1_naive_vs_base": 0.3056,
+      "l1_hub_vs_base": 0.2684,
+      "effect_retention_ratio": 0.878,
+      "motion_energy": {
+        "base": 0.0732,
+        "naive": 0.0763,
+        "hub": 0.0709
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.191,
+        "hub": 0.001
+      },
+      "speckle_ppm": {
+        "base": 1244.8,
+        "naive": 859.6,
+        "hub": 1533.3
+      },
+      "palette": {
+        "base": {
+          "mean_luma": 0.6203,
+          "mean_rgb": [
+            0.6451,
+            0.6229,
+            0.5217
+          ],
+          "cyan_pct": 3.64,
+          "emerald_pct": 5.08,
+          "gold_pct": 3.44,
+          "fire_red_pct": 1.6,
+          "snow_bright_pct": 13.78
+        },
+        "naive": {
+          "mean_luma": 0.4642,
+          "mean_rgb": [
+            0.4666,
+            0.4651,
+            0.4479
+          ],
+          "cyan_pct": 4.01,
+          "emerald_pct": 5.41,
+          "gold_pct": 0.25,
+          "fire_red_pct": 0.25,
+          "snow_bright_pct": 21.37
+        },
+        "hub": {
+          "mean_luma": 0.5042,
+          "mean_rgb": [
+            0.5197,
+            0.505,
+            0.4506
+          ],
+          "cyan_pct": 3.43,
+          "emerald_pct": 7.11,
+          "gold_pct": 0.72,
+          "fire_red_pct": 0.35,
+          "snow_bright_pct": 13.35
+        }
+      }
+    }
+  },
+  "cross_variation_responsiveness": {
+    "base": {
+      "v1_cyan_shrine__vs__v2_gold_snow_standoff": 0.3526,
+      "v1_cyan_shrine__vs__v3_emerald_daylight_orbit": 0.4449,
+      "v2_gold_snow_standoff__vs__v3_emerald_daylight_orbit": 0.3614,
+      "mean_prompt_sensitivity": 0.3863
+    },
+    "naive": {
+      "v1_cyan_shrine__vs__v2_gold_snow_standoff": 0.31,
+      "v1_cyan_shrine__vs__v3_emerald_daylight_orbit": 0.3459,
+      "v2_gold_snow_standoff__vs__v3_emerald_daylight_orbit": 0.2982,
+      "mean_prompt_sensitivity": 0.318
+    },
+    "hub_sidecar": {
+      "v1_cyan_shrine__vs__v2_gold_snow_standoff": 0.323,
+      "v1_cyan_shrine__vs__v3_emerald_daylight_orbit": 0.3685,
+      "v2_gold_snow_standoff__vs__v3_emerald_daylight_orbit": 0.3082,
+      "mean_prompt_sensitivity": 0.3332
+    }
+  },
+  "hub_log_lines": [
+    "\u001b[32m[INFO]\u001b[0m UniversalLoRAHub [balanced] (minimax_h3 | fp=minimax_h3_a747ddeb5fdf8678) in 9.29s",
+    "De-Collision: TIES=0, LiveNullSpace=150, RidgeSidecar=none, AnisoAlign=208, SpecBudget=0",
+    "\u001b[32m[INFO]\u001b[0m UniversalLoRAHub [balanced] (minimax_h3 | fp=minimax_h3_a747ddeb5fdf8678) in 6.75s",
+    "De-Collision: TIES=0, LiveNullSpace=150, RidgeSidecar=minimax_h3_a747ddeb5fdf8678.safetensors, AnisoAlign=0, SpecBudget=10",
+    "\u001b[32m[INFO]\u001b[0m UniversalLoRAHub [balanced] (minimax_h3 | fp=minimax_h3_a747ddeb5fdf8678) in 6.41s",
+    "De-Collision: TIES=0, LiveNullSpace=150, RidgeSidecar=minimax_h3_a747ddeb5fdf8678.safetensors, AnisoAlign=0, SpecBudget=10",
+    "\u001b[32m[INFO]\u001b[0m UniversalLoRAHub [balanced] (minimax_h3 | fp=minimax_h3_a747ddeb5fdf8678) in 6.45s",
+    "De-Collision: TIES=0, LiveNullSpace=150, RidgeSidecar=minimax_h3_a747ddeb5fdf8678.safetensors, AnisoAlign=0, SpecBudget=10"
+  ]
+}

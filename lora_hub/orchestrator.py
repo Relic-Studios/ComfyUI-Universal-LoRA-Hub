@@ -1,0 +1,748 @@
+"""High-level 4-Stage Multi-LoRA Stack Orchestrator, Inline Chain Filter, and 1-Click Exporter.
+
+Ties together:
+  - Stage 1: Labeled Role Slots + Structural Tier-0 Auto-Promotion & Conflict Guard
+  - Stage 2: Tier-0 First Ordering + Live `model.patches` SVD + Two-Pass Streaming TIES +
+             Distillation Null-Space + Source-Free Anisotropic / Silent Ridge Sidecar +
+             Mutual Orthogonalization + Proportional Spectral Budget
+  - Stage 3: Per-Role Live `sample_sigmas` / `x.shape` Stage-Aware Scheduling
+  - Stage 4: Live Runtime Stability Controller (Parallel-Trajectory Rejection + Channel-RMS Clamp)
+"""
+from __future__ import annotations
+
+import logging
+import os
+import pathlib
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import torch
+
+try:
+    from safetensors.torch import save_file as _save_safetensors
+except Exception:  # pragma: no cover
+    _save_safetensors = None
+
+try:
+    import comfy.sd as _comfy_sd
+except Exception:  # pragma: no cover
+    _comfy_sd = None
+
+from .key_mapper import (
+    LORA_COMPANION_SUFFIXES,
+    LORA_SUFFIX_PAIRS,
+    build_model_key_map,
+    canonical_layer_name,
+    compute_model_fingerprint,
+    detect_architecture,
+    parse_lora_state_dict,
+    total_block_count,
+)
+from .math_ops import (
+    LayerOpItem,
+    StreamingPass1Report,
+    execute_pass2_streaming_decollision,
+    layer_multiplier_for_role,
+    run_pass1_streaming_analysis,
+)
+from .patch_extractor import (
+    ExtractedConceptPatch,
+    extract_live_distill_subspaces,
+    split_and_strip_model_patches,
+)
+from .presets import HubConfig, LoRARole, ROLE_BADGES
+from .role_detector import RoleInspection, inspect_lora_role, resolve_tier0_conflicts
+from .runtime_hooks import install_runtime_controller
+from .sidecar import discover_sidecar_path, load_sidecar_state_dict
+
+
+@dataclass
+class LoRASlotInput:
+    """One active LoRA slot supplied to `orchestrate_lora_stack`."""
+
+    name: str
+    state_dict: dict[str, torch.Tensor]
+    strength: float = 1.0
+    slot_role: LoRARole = LoRARole.AUTO
+    role_override: LoRARole = LoRARole.AUTO
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class OrchestrationResult:
+    """Outputs & rich diagnostics from running the 4-stage pipeline."""
+
+    model: Any
+    clip: Any
+    architecture: str
+    fingerprint: str
+    elapsed_sec: float
+    inspections: list[tuple[str, RoleInspection, float]]
+    warnings: list[str]
+    pass1_report: StreamingPass1Report | None
+    pass2_counters: dict[str, int]
+    processed_ops: list[LayerOpItem]
+    sidecar_used: str | None
+    exported_path: str | None
+    summary: str
+
+
+def _dequantize_comfy_quant_group(
+    layer_name: str,
+    full_sd: dict[str, torch.Tensor],
+    diff_model: Any,
+) -> torch.Tensor | None:
+    """Safely dequantize a ComfyUI `comfy_quant` (e.g. DWD INT8 ConvRot) layer if ComfyUI ops are available."""
+    try:
+        import comfy.ops
+        import comfy.utils
+
+        old = comfy.utils.get_attr(diff_model, layer_name)
+        linear = comfy.ops.mixed_precision_ops().Linear(old.in_features, old.out_features, bias=False, device="cpu")
+        sub_sd = {
+            k[len(layer_name) + 1 :]: full_sd.pop(k)
+            for k in list(full_sd)
+            if k.rpartition(".")[0] == layer_name and k.rpartition(".")[2] != "bias"
+        }
+        linear.load_state_dict(sub_sd, strict=False, assign=True)
+        return linear.weight.dequantize()
+    except Exception:
+        # Clean fallback if running outside ComfyUI or simple scaled weight
+        w = full_sd.get(layer_name + ".weight")
+        scale = full_sd.get(layer_name + ".weight_scale") or full_sd.get(layer_name + ".scale_weight")
+        if isinstance(w, torch.Tensor):
+            wf = w.detach().float()
+            if isinstance(scale, torch.Tensor):
+                try:
+                    wf = wf * scale.detach().float()
+                except Exception:
+                    pass
+            return wf
+        return None
+
+
+def _apply_tier0_adapter_to_model(
+    model: Any,
+    slot: LoRASlotInput,
+    key_map: dict[str, Any],
+    strength: float,
+) -> Any:
+    """Load a Tier-0 Turbo/Distillation adapter (LoRA-only or full-weight/DWD/comfy_quant) into `model.patches`."""
+    sd = slot.state_dict
+    lora_roots: set[str] = set()
+    for k in sd:
+        for sa, sb in LORA_SUFFIX_PAIRS:
+            if k.endswith(sa) and (k[: -len(sa)] + sb) in sd:
+                lora_roots.add(k[: -len(sa)])
+                break
+
+    lora_sd: dict[str, torch.Tensor] = {}
+    full_sd: dict[str, torch.Tensor] = {}
+    for k, v in sd.items():
+        is_lora_key = any(k.endswith(s) and k[: -len(s)] in lora_roots for s in LORA_COMPANION_SUFFIXES)
+        if is_lora_key:
+            lora_sd[k] = v
+        else:
+            full_sd[k] = v
+
+    patched = model.clone()
+
+    # Apply any full-weight / comfy_quant / Diffusers-mapped replacement tensors as "set" patches
+    if full_sd:
+        inner = getattr(patched, "model", patched)
+        diff_model = getattr(inner, "diffusion_model", None)
+        model_sd = diff_model.state_dict() if (diff_model is not None and hasattr(diff_model, "state_dict")) else {}
+        work_full = dict(full_sd)
+
+        # Dequantize any comfy_quant layers cleanly
+        quant_layers = {k[: -len(".comfy_quant")] for k in list(work_full) if k.endswith(".comfy_quant")}
+        for q_layer in quant_layers:
+            deq = _dequantize_comfy_quant_group(q_layer, work_full, diff_model)
+            if deq is not None:
+                work_full[q_layer + ".weight"] = deq
+
+        assembled: dict[str, torch.Tensor] = {}
+        for k, v in work_full.items():
+            if not isinstance(v, torch.Tensor):
+                continue
+            mapped = key_map.get(k) or key_map.get(k[: -len(".weight")] if k.endswith(".weight") else k)
+            offset = None
+            convert_fn = None
+            if isinstance(mapped, str):
+                target_k = mapped
+            elif mapped is not None:
+                target_k = mapped[0]
+                offset = mapped[1] if len(mapped) > 1 else None
+                convert_fn = mapped[2] if len(mapped) > 2 else None
+            else:
+                target_k = k
+
+            rel_k = target_k[len("diffusion_model."):] if target_k.startswith("diffusion_model.") else target_k
+            if rel_k not in model_sd:
+                continue
+            val = convert_fn(v) if callable(convert_fn) else v
+            if offset is not None:
+                base_buf = assembled.get(rel_k)
+                if base_buf is None:
+                    base_buf = model_sd[rel_k].detach().clone()
+                if base_buf.shape[offset[0]] >= offset[1] + offset[2]:
+                    base_buf.narrow(offset[0], offset[1], offset[2]).copy_(val.to(dtype=base_buf.dtype))
+                    assembled[rel_k] = base_buf
+            elif val.shape == model_sd[rel_k].shape:
+                assembled[rel_k] = val
+
+        if assembled and hasattr(patched, "add_patches"):
+            patched.add_patches({"diffusion_model." + rk: ("set", (rv,)) for rk, rv in assembled.items()}, 1.0)
+
+    # Apply LoRA portion via ComfyUI native loader (or direct ModelPatcher.add_patches fallback)
+    if lora_sd:
+        if _comfy_sd is not None and hasattr(_comfy_sd, "load_lora_for_models"):
+            try:
+                patched, _ = _comfy_sd.load_lora_for_models(patched, None, lora_sd, float(strength), 0.0)
+                return patched
+            except Exception as exc:
+                logging.debug("[UniversalLoRAHub] Falling back to direct ModelPatcher patches for Tier 0: %s", exc)
+
+        entries = parse_lora_state_dict(lora_sd, key_map)
+        for ent in entries:
+            if not hasattr(patched, "add_patches"):
+                continue
+            if ent.offset is None:
+                patched.add_patches(
+                    {ent.comfy_weight_key: ("lora", (ent.B, ent.A, ent.alpha, None, None, None))},
+                    float(strength),
+                )
+            else:
+                patched.patches.setdefault(ent.comfy_weight_key, []).append(
+                    (float(strength), ("lora", (ent.B, ent.A, ent.alpha, None, None, None)), 1.0, ent.offset, None)
+                )
+
+    return patched
+
+
+def _reshape_op_for_export(A: torch.Tensor, B: torch.Tensor, op: LayerOpItem) -> tuple[torch.Tensor, torch.Tensor]:
+    """Restore Conv2d (4D) / Conv3d (5D) kernel shapes when exporting or static-merging."""
+    r = int(A.shape[0])
+    if op.conv_ndim == 4 and op.conv_in_channels > 0 and len(op.kernel_shape) == 2:
+        return (
+            A.reshape(r, op.conv_in_channels, op.kernel_shape[0], op.kernel_shape[1]),
+            B.reshape(B.shape[0], r, 1, 1),
+        )
+    if op.conv_ndim == 5 and op.conv_in_channels > 0 and len(op.kernel_shape) == 3:
+        return (
+            A.reshape(r, op.conv_in_channels, *op.kernel_shape),
+            B.reshape(B.shape[0], r, 1, 1, 1),
+        )
+    return A, B
+
+
+def _merge_ops_statically(model: Any, ops: list[LayerOpItem]) -> Any:
+    """Zero-runtime-overhead static patch merge when dynamic schedule & Stage 4 hooks are all OFF."""
+    patched = model.clone()
+    if not ops:
+        return patched
+
+    for op in ops:
+        rank = int(op.A.shape[0])
+        sign = -1.0 if op.effective_scale < 0.0 else 1.0
+        alpha = abs(float(op.effective_scale)) * float(max(1, rank))
+        A_t, B_t = _reshape_op_for_export(op.A, op.B * sign, op)
+        if hasattr(patched, "add_patches"):
+            if op.offset is None:
+                patched.add_patches(
+                    {op.comfy_weight_key: ("lora", (B_t, A_t, alpha, None, op.dora_scale, None))},
+                    1.0,
+                )
+            else:
+                patched.patches.setdefault(op.comfy_weight_key, []).append(
+                    (1.0, ("lora", (B_t, A_t, alpha, None, op.dora_scale, None)), 1.0, op.offset, None)
+                )
+    return patched
+
+
+def export_adapted_lora(
+    ops: list[LayerOpItem],
+    out_path: str | pathlib.Path,
+    metadata: dict[str, str] | None = None,
+) -> str:
+    """Export adapted (de-collided, Ridge-aligned, orthogonalized) ops to a clean `.safetensors` LoRA.
+
+    Guarantees strictly positive `.alpha` (folding negative signs into `lora_B.weight`) and
+    restores Conv2d/Conv3d kernel shapes so exported files drop straight into ANY standard loader!
+    """
+    out_fp = pathlib.Path(out_path)
+    out_fp.parent.mkdir(parents=True, exist_ok=True)
+
+    buckets: dict[tuple[str, tuple[int, int, int] | None], list[LayerOpItem]] = {}
+    for op in ops:
+        key_root = op.root if op.root else f"diffusion_model.{op.module_path}"
+        buckets.setdefault((key_root, op.offset), []).append(op)
+
+    export_sd: dict[str, torch.Tensor] = {}
+    for (key_root, _off), bucket in buckets.items():
+        ref_op = bucket[0]
+        if len(bucket) == 1:
+            op = bucket[0]
+            rank = int(op.A.shape[0])
+            sign = -1.0 if op.effective_scale < 0.0 else 1.0
+            A_cpu = op.A.detach().to(device="cpu", dtype=torch.float16).contiguous()
+            B_cpu = (op.B.detach().float() * sign).to(device="cpu", dtype=torch.float16).contiguous()
+            A_cpu, B_cpu = _reshape_op_for_export(A_cpu, B_cpu, op)
+            export_sd[f"{key_root}.lora_A.weight"] = A_cpu.contiguous()
+            export_sd[f"{key_root}.lora_B.weight"] = B_cpu.contiguous()
+            export_sd[f"{key_root}.alpha"] = torch.tensor(float(abs(op.effective_scale) * max(1, rank)), dtype=torch.float32)
+        else:
+            Bs = [o.B.detach().float() * float(o.effective_scale) for o in bucket]
+            As = [o.A.detach().float() for o in bucket]
+            B_cat = torch.cat(Bs, dim=1)
+            A_cat = torch.cat(As, dim=0)
+            Qb, Rb = torch.linalg.qr(B_cat, mode="reduced")
+            Qa, Ra = torch.linalg.qr(A_cat.T, mode="reduced")
+            u_c, s_c, vh_c = torch.linalg.svd(Rb @ Ra.T, full_matrices=False)
+            max_r = min(64, int((s_c > 1e-6).sum().item()), u_c.shape[1])
+            max_r = max(1, max_r)
+            sq = s_c[:max_r].clamp(min=0.0).sqrt()
+            B_out = (Qb @ u_c[:, :max_r]) * sq.unsqueeze(0)
+            A_out = sq.unsqueeze(1) * (vh_c[:max_r, :] @ Qa.T)
+            A_out, B_out = _reshape_op_for_export(A_out, B_out, ref_op)
+            export_sd[f"{key_root}.lora_A.weight"] = A_out.to(device="cpu", dtype=torch.float16).contiguous()
+            export_sd[f"{key_root}.lora_B.weight"] = B_out.to(device="cpu", dtype=torch.float16).contiguous()
+            export_sd[f"{key_root}.alpha"] = torch.tensor(float(max_r), dtype=torch.float32)
+
+    meta_str = {str(k): str(v) for k, v in (metadata or {}).items()}
+    meta_str.setdefault("format", "universal_lora_hub_adapted_v1")
+    if _save_safetensors is not None:
+        _save_safetensors(export_sd, str(out_fp), metadata=meta_str)
+    else:
+        torch.save(export_sd, str(out_fp))
+    logging.info("[UniversalLoRAHub] Exported adapted LoRA (%d tensors) -> %s", len(export_sd), out_fp)
+    return str(out_fp)
+
+
+def orchestrate_lora_stack(
+    model: Any,
+    slots: list[LoRASlotInput],
+    config: HubConfig,
+    clip: Any = None,
+    extra_sidecar_dirs: list[str] | None = None,
+    export_path: str | pathlib.Path | None = None,
+) -> OrchestrationResult:
+    """Run the complete 4-Stage Universal LoRA Hub pipeline on 1 to 8+ LoRA slots."""
+    t0 = time.perf_counter()
+    arch = detect_architecture(model)
+    fingerprint = compute_model_fingerprint(model)
+    num_blocks = total_block_count(model)
+    key_map = build_model_key_map(model)
+
+    active_slots = [s for s in slots if s.state_dict and abs(float(s.strength)) > 1e-6]
+    if not active_slots:
+        return OrchestrationResult(
+            model=model,
+            clip=clip,
+            architecture=arch,
+            fingerprint=fingerprint,
+            elapsed_sec=time.perf_counter() - t0,
+            inspections=[],
+            warnings=[],
+            pass1_report=None,
+            pass2_counters={},
+            processed_ops=[],
+            sidecar_used=None,
+            exported_path=None,
+            summary=f"UniversalLoRAHub ({arch}): no active LoRAs.",
+        )
+
+    # ------------------------------------------------------------------
+    # Stage 1: Inspect roles + Structural Tier-0 Safety Net
+    # ------------------------------------------------------------------
+    inspections: list[tuple[str, RoleInspection, float]] = []
+    tier0_entries: list[tuple[LoRASlotInput, RoleInspection]] = []
+    concept_entries: list[tuple[int, LoRASlotInput, RoleInspection]] = []
+
+    for idx, slot in enumerate(active_slots):
+        insp = inspect_lora_role(
+            slot.state_dict,
+            name=slot.name,
+            slot_role=slot.slot_role,
+            explicit_override=slot.role_override,
+            metadata=slot.metadata,
+        )
+        inspections.append((slot.name, insp, float(slot.strength)))
+        if insp.effective_role == LoRARole.DISTILL:
+            tier0_entries.append((slot, insp))
+        else:
+            concept_entries.append((idx, slot, insp))
+
+    # Tier-0 Conflict Guard & Distillation-First Loading
+    warnings: list[str] = []
+    working_model = model
+    if tier0_entries:
+        keep_idxs, t0_warnings = resolve_tier0_conflicts(
+            [(s.name, insp, float(s.strength)) for s, insp in tier0_entries]
+        )
+        warnings.extend(t0_warnings)
+        for ki in keep_idxs:
+            t0_slot, _t0_insp = tier0_entries[ki]
+            # Tier 0 loads FIRST at locked 1.0 strength (unless unleashed with explicit custom strength)
+            t0_strength = float(t0_slot.strength) if config.preset == "unleashed" else 1.0
+            working_model = _apply_tier0_adapter_to_model(working_model, t0_slot, key_map, strength=t0_strength)
+
+    # If only Tier-0 adapter was provided, return cleanly right away
+    if not concept_entries:
+        elapsed = time.perf_counter() - t0
+        summary = (
+            f"UniversalLoRAHub [{config.preset}] ({arch}) | Tier-0 only ({len(tier0_entries)} adapter) | {elapsed:.2f}s"
+        )
+        return OrchestrationResult(
+            model=working_model,
+            clip=clip,
+            architecture=arch,
+            fingerprint=fingerprint,
+            elapsed_sec=elapsed,
+            inspections=inspections,
+            warnings=warnings,
+            pass1_report=None,
+            pass2_counters={},
+            processed_ops=[],
+            sidecar_used=None,
+            exported_path=None,
+            summary=summary,
+        )
+
+    # ------------------------------------------------------------------
+    # Stage 2: Parse concept LoRAs, extract Live Tier-0 SVD & Silent Ridge Sidecar
+    # ------------------------------------------------------------------
+    grouped_ops: dict[str, list[LayerOpItem]] = {}
+    lora_user_strengths: dict[int, float] = {}
+    muted_traj_layers = 0
+
+    for idx, slot, insp in concept_entries:
+        lora_user_strengths[idx] = float(slot.strength)
+        parsed = parse_lora_state_dict(slot.state_dict, key_map)
+        if not parsed:
+            msg = f"[UniversalLoRAHub] '{slot.name}' ({insp.badge}) had 0 matching keys for architecture '{arch}'."
+            logging.warning(msg)
+            warnings.append(msg)
+            continue
+        for ent in parsed:
+            if ent.A.ndim != 2 or ent.B.ndim != 2:
+                continue
+            prof_mult = layer_multiplier_for_role(
+                ent.comfy_weight_key,
+                insp.effective_role,
+                protect_trajectory=config.protect_trajectory_layers,
+                num_blocks=num_blocks,
+            )
+            if prof_mult <= 0.0:
+                muted_traj_layers += 1
+                continue
+            eff_sc = float(ent.base_scale) * float(slot.strength) * prof_mult
+            grouped_ops.setdefault(ent.comfy_weight_key, []).append(
+                LayerOpItem(
+                    lora_index=idx,
+                    lora_name=slot.name,
+                    role=insp.effective_role,
+                    comfy_weight_key=ent.comfy_weight_key,
+                    module_path=ent.module_path,
+                    offset=ent.offset,
+                    A=ent.A,
+                    B=ent.B,
+                    user_strength=float(slot.strength),
+                    alpha_scale=float(ent.base_scale),
+                    effective_scale=eff_sc,
+                    root=ent.root,
+                    suf_a=ent.suf_a,
+                    suf_b=ent.suf_b,
+                    rank=ent.rank,
+                    conv_ndim=ent.conv_ndim,
+                    conv_in_channels=ent.conv_in_channels,
+                    kernel_shape=ent.kernel_shape,
+                    dora_scale=ent.dora_scale,
+                )
+            )
+
+    # Silently discover optional precomputed Ridge/SVD sidecar FIRST so we skip redundant live SVD!
+    sidecar_path = None
+    bridge_sd = None
+    if config.use_ridge_sidecar:
+        sidecar_path = discover_sidecar_path(
+            model_fingerprint=fingerprint,
+            architecture=arch,
+            sidecar_override=config.sidecar_override,
+            extra_dirs=extra_sidecar_dirs,
+        )
+        bridge_sd = load_sidecar_state_dict(sidecar_path)
+
+    # Extract live Tier-0 distillation subspaces from `working_model.patches` ONLY for layers not already in sidecar!
+    if bridge_sd is not None:
+        needed_live_keys = {
+            ck for ck in grouped_ops.keys()
+            if f"{canonical_layer_name(ck)}.U_k" not in bridge_sd
+        }
+    else:
+        needed_live_keys = set(grouped_ops.keys())
+
+    if needed_live_keys:
+        sample_elems = next((int(v[0].B.shape[0]) * int(v[0].A.shape[1]) for v in grouped_ops.values() if v), 0)
+        svd_dev = "cuda" if (torch.cuda.is_available() and sample_elems >= 262_144) else "cpu"
+        live_distill_subspaces = extract_live_distill_subspaces(
+            working_model,
+            target_keys=needed_live_keys,
+            rank=config.nullspace_rank,
+            device=svd_dev,
+        )
+    else:
+        live_distill_subspaces = {}
+
+    # Pass 1: Two-Pass Streaming Analysis
+    pass1_report = run_pass1_streaming_analysis(
+        grouped_ops=grouped_ops,
+        lora_user_strengths=lora_user_strengths,
+        auto_strength_enabled=config.auto_strength,
+    )
+
+    # Pass 2: Streaming De-Collision, Alignment, Orthogonalization & Proportional Spectral Budget
+    processed_ops, pass2_counters = execute_pass2_streaming_decollision(
+        model_patcher=working_model,
+        grouped_ops=grouped_ops,
+        pass1_report=pass1_report,
+        config=config,
+        live_distill_subspaces=live_distill_subspaces,
+        bridge_sd=bridge_sd,
+        model_fingerprint=fingerprint,
+    )
+
+    # Optional 1-click export of adapted .safetensors LoRA
+    exported_str: str | None = None
+    if export_path:
+        exported_str = export_adapted_lora(
+            processed_ops,
+            out_path=export_path,
+            metadata={
+                "architecture": arch,
+                "model_fingerprint": fingerprint,
+                "preset": config.preset,
+                "sources": ", ".join(f"{s.name}:{insp.badge}@{s.strength:.2f}" for _, s, insp in concept_entries),
+            },
+        )
+
+    # ------------------------------------------------------------------
+    # Stage 3 & Stage 4: Live Runtime Controller OR Static Merge
+    # ------------------------------------------------------------------
+    needs_live_hooks = (
+        config.dynamic_schedule
+        or config.trajectory_rejection > 0.0
+        or config.channel_rms_clamp > 0.0
+    )
+    if needs_live_hooks:
+        final_model = install_runtime_controller(working_model, processed_ops, config=config)
+    else:
+        final_model = _merge_ops_statically(working_model, processed_ops)
+
+    elapsed = time.perf_counter() - t0
+    badges_str = ", ".join(f"{insp.badge} {name} ({st:+.2f})" for name, insp, st in inspections)
+    summary = (
+        f"UniversalLoRAHub [{config.preset}] ({arch} | fp={fingerprint}) in {elapsed:.2f}s\n"
+        f"  Stack: {badges_str}\n"
+        f"  Layers: {pass2_counters.get('layers_total', 0)} active "
+        f"(unique={pass1_report.unique_layers}, coop={pass1_report.cooperative_layers}, "
+        f"conflict={pass1_report.conflict_layers}, muted_traj={muted_traj_layers})\n"
+        f"  De-Collision: TIES={pass2_counters.get('ties_applied', 0)}, "
+        f"LiveNullSpace={len(live_distill_subspaces)}, RidgeSidecar={sidecar_path.name if sidecar_path else 'none'}, "
+        f"AnisoAlign={pass2_counters.get('anisotropic_aligned', 0)}, "
+        f"SpecBudget={pass2_counters.get('spectral_capped', 0)}\n"
+        f"  Runtime: dynamic_schedule={config.dynamic_schedule}, "
+        f"traj_rej={config.trajectory_rejection:.2f}, rms_clamp={config.channel_rms_clamp:.2f}"
+    )
+    logging.info(summary)
+
+    return OrchestrationResult(
+        model=final_model,
+        clip=clip,
+        architecture=arch,
+        fingerprint=fingerprint,
+        elapsed_sec=elapsed,
+        inspections=inspections,
+        warnings=warnings,
+        pass1_report=pass1_report,
+        pass2_counters=pass2_counters,
+        processed_ops=processed_ops,
+        sidecar_used=str(sidecar_path) if sidecar_path else None,
+        exported_path=exported_str,
+        summary=summary,
+    )
+
+
+def filter_model_patches(
+    model: Any,
+    config: HubConfig,
+    default_role: LoRARole = LoRARole.AUTO,
+    preserve_distill_patches: bool = True,
+    extra_sidecar_dirs: list[str] | None = None,
+    export_path: str | pathlib.Path | None = None,
+) -> OrchestrationResult:
+    """Companion Inline Chain Filter (`UniversalLoRAFilter`): drop right after any chain of stock
+    `Load LoRA` / `DWDUltraFrameLoader` nodes with ZERO workflow rewiring!
+
+    Reads `model.patches`, strips the naive additive concept patches while preserving Tier-0
+    distillation patches, extracts live Tier-0 SVD subspaces, and runs full Stages 2-4!
+    """
+    t0 = time.perf_counter()
+    arch = detect_architecture(model)
+    fingerprint = compute_model_fingerprint(model)
+    num_blocks = total_block_count(model)
+
+    cleaned_model, concept_groups, live_distill_subspaces = split_and_strip_model_patches(
+        model,
+        preserve_distill_patches=preserve_distill_patches,
+    )
+    if not concept_groups:
+        elapsed = time.perf_counter() - t0
+        return OrchestrationResult(
+            model=cleaned_model,
+            clip=None,
+            architecture=arch,
+            fingerprint=fingerprint,
+            elapsed_sec=elapsed,
+            inspections=[],
+            warnings=[],
+            pass1_report=None,
+            pass2_counters={},
+            processed_ops=[],
+            sidecar_used=None,
+            exported_path=None,
+            summary=f"UniversalLoRAFilter ({arch}): no concept LoRA patches found on model.patches.",
+        )
+
+    grouped_ops: dict[str, list[LayerOpItem]] = {}
+    lora_user_strengths: dict[int, float] = {}
+    inspections: list[tuple[str, RoleInspection, float]] = []
+    muted_traj_layers = 0
+
+    for g_idx, grp in enumerate(concept_groups):
+        grp_name = f"inline_lora_{g_idx + 1}"
+        # Infer role from layer distribution if default_role == AUTO
+        if default_role == LoRARole.AUTO:
+            attn_cnt = sum(1 for ep in grp if any(t in ep.comfy_weight_key.lower() for t in ("attn", "qkv", "to_q", "to_k", "to_v")))
+            mlp_cnt = sum(1 for ep in grp if any(t in ep.comfy_weight_key.lower() for t in ("mlp", "ff.", "fc1", "fc2")))
+            tot = max(1, len(grp))
+            if attn_cnt / tot >= 0.80:
+                role = LoRARole.MOTION
+            elif mlp_cnt / tot >= 0.75:
+                role = LoRARole.VFX
+            else:
+                role = LoRARole.STYLE
+        else:
+            role = default_role
+
+        avg_strength = sum(ep.strength for ep in grp) / float(max(1, len(grp)))
+        lora_user_strengths[g_idx] = avg_strength
+        insp = RoleInspection(
+            detected_role=role,
+            effective_role=role,
+            auto_promoted_to_distill=False,
+            is_full_adapter=False,
+            reason=f"inline chain position {g_idx + 1} ({role.value})",
+            badge=ROLE_BADGES[role],
+        )
+        inspections.append((grp_name, insp, avg_strength))
+
+        for ep in grp:
+            prof_mult = layer_multiplier_for_role(
+                ep.comfy_weight_key,
+                role,
+                protect_trajectory=config.protect_trajectory_layers,
+                num_blocks=num_blocks,
+            )
+            if prof_mult <= 0.0:
+                muted_traj_layers += 1
+                continue
+            eff_sc = float(ep.alpha_scale) * float(ep.strength) * prof_mult
+            grouped_ops.setdefault(ep.comfy_weight_key, []).append(
+                LayerOpItem(
+                    lora_index=g_idx,
+                    lora_name=grp_name,
+                    role=role,
+                    comfy_weight_key=ep.comfy_weight_key,
+                    module_path=ep.module_path,
+                    offset=ep.offset,
+                    A=ep.A,
+                    B=ep.B,
+                    user_strength=float(ep.strength),
+                    alpha_scale=float(ep.alpha_scale),
+                    effective_scale=eff_sc,
+                    root=f"diffusion_model.{ep.module_path}",
+                    rank=int(ep.A.shape[0]),
+                )
+            )
+
+    sidecar_path = None
+    bridge_sd = None
+    if config.use_ridge_sidecar:
+        sidecar_path = discover_sidecar_path(
+            model_fingerprint=fingerprint,
+            architecture=arch,
+            sidecar_override=config.sidecar_override,
+            extra_dirs=extra_sidecar_dirs,
+        )
+        bridge_sd = load_sidecar_state_dict(sidecar_path)
+
+    pass1_report = run_pass1_streaming_analysis(
+        grouped_ops=grouped_ops,
+        lora_user_strengths=lora_user_strengths,
+        auto_strength_enabled=config.auto_strength,
+    )
+    processed_ops, pass2_counters = execute_pass2_streaming_decollision(
+        model_patcher=cleaned_model,
+        grouped_ops=grouped_ops,
+        pass1_report=pass1_report,
+        config=config,
+        live_distill_subspaces=live_distill_subspaces,
+        bridge_sd=bridge_sd,
+        model_fingerprint=fingerprint,
+    )
+
+    exported_str: str | None = None
+    if export_path:
+        exported_str = export_adapted_lora(
+            processed_ops,
+            out_path=export_path,
+            metadata={"architecture": arch, "model_fingerprint": fingerprint, "mode": "inline_filter"},
+        )
+
+    needs_live_hooks = (
+        config.dynamic_schedule
+        or config.trajectory_rejection > 0.0
+        or config.channel_rms_clamp > 0.0
+    )
+    if needs_live_hooks:
+        final_model = install_runtime_controller(cleaned_model, processed_ops, config=config, wrapper_tag="universal_lora_filter")
+    else:
+        final_model = _merge_ops_statically(cleaned_model, processed_ops)
+
+    elapsed = time.perf_counter() - t0
+    summary = (
+        f"UniversalLoRAFilter [{config.preset}] ({arch} | fp={fingerprint}) in {elapsed:.2f}s\n"
+        f"  Extracted {len(concept_groups)} stacked concept LoRA(s) from model.patches "
+        f"(LiveNullSpace={len(live_distill_subspaces)} layers, muted_traj={muted_traj_layers})\n"
+        f"  Regions: unique={pass1_report.unique_layers}, coop={pass1_report.cooperative_layers}, "
+        f"conflict={pass1_report.conflict_layers} | TIES={pass2_counters.get('ties_applied', 0)}"
+    )
+    logging.info(summary)
+
+    return OrchestrationResult(
+        model=final_model,
+        clip=None,
+        architecture=arch,
+        fingerprint=fingerprint,
+        elapsed_sec=elapsed,
+        inspections=inspections,
+        warnings=[],
+        pass1_report=pass1_report,
+        pass2_counters=pass2_counters,
+        processed_ops=processed_ops,
+        sidecar_used=str(sidecar_path) if sidecar_path else None,
+        exported_path=exported_str,
+        summary=summary,
+    )

@@ -1,0 +1,147 @@
+{
+  "times_sf_sec": {
+    "v1_cyan_shrine": 53.07,
+    "v2_gold_snow_standoff": 40.06,
+    "v3_emerald_daylight_orbit": 40.05
+  },
+  "variations": {
+    "v1_cyan_shrine": {
+      "l1_vs_base": {
+        "naive": 0.2076,
+        "sourcefree": 0.2066,
+        "sidecar": 0.212
+      },
+      "retention_vs_naive": {
+        "sourcefree": 0.995,
+        "sidecar": 1.021
+      },
+      "motion": {
+        "base": 0.0381,
+        "naive": 0.0616,
+        "sourcefree": 0.0638,
+        "sidecar": 0.061
+      },
+      "shadow_crush_pct": {
+        "base": 7.074,
+        "naive": 5.932,
+        "sourcefree": 5.967,
+        "sidecar": 3.856
+      },
+      "palette_sourcefree": {
+        "mean_luma": 0.2156,
+        "cyan_pct": 4.01,
+        "emerald_pct": 0.64,
+        "gold_pct": 0.19,
+        "snow_bright_pct": 3.28
+      },
+      "palette_naive": {
+        "mean_luma": 0.1916,
+        "cyan_pct": 3.71,
+        "emerald_pct": 0.01,
+        "gold_pct": 0.09,
+        "snow_bright_pct": 2.81
+      },
+      "palette_sidecar": {
+        "mean_luma": 0.2308,
+        "cyan_pct": 4.32,
+        "emerald_pct": 0.46,
+        "gold_pct": 0.33,
+        "snow_bright_pct": 3.48
+      }
+    },
+    "v2_gold_snow_standoff": {
+      "l1_vs_base": {
+        "naive": 0.228,
+        "sourcefree": 0.2083,
+        "sidecar": 0.245
+      },
+      "retention_vs_naive": {
+        "sourcefree": 0.913,
+        "sidecar": 1.075
+      },
+      "motion": {
+        "base": 0.0472,
+        "naive": 0.0756,
+        "sourcefree": 0.0626,
+        "sidecar": 0.0708
+      },
+      "shadow_crush_pct": {
+        "base": 0.01,
+        "naive": 0.726,
+        "sourcefree": 0.689,
+        "sidecar": 0.255
+      },
+      "palette_sourcefree": {
+        "mean_luma": 0.3993,
+        "cyan_pct": 5.93,
+        "emerald_pct": 0.05,
+        "gold_pct": 0.14,
+        "snow_bright_pct": 13.46
+      },
+      "palette_naive": {
+        "mean_luma": 0.3742,
+        "cyan_pct": 8.29,
+        "emerald_pct": 0.0,
+        "gold_pct": 0.04,
+        "snow_bright_pct": 8.98
+      },
+      "palette_sidecar": {
+        "mean_luma": 0.3987,
+        "cyan_pct": 7.26,
+        "emerald_pct": 0.32,
+        "gold_pct": 0.15,
+        "snow_bright_pct": 12.7
+      }
+    },
+    "v3_emerald_daylight_orbit": {
+      "l1_vs_base": {
+        "naive": 0.3056,
+        "sourcefree": 0.2506,
+        "sidecar": 0.2684
+      },
+      "retention_vs_naive": {
+        "sourcefree": 0.82,
+        "sidecar": 0.878
+      },
+      "motion": {
+        "base": 0.0732,
+        "naive": 0.0763,
+        "sourcefree": 0.0724,
+        "sidecar": 0.0709
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.191,
+        "sourcefree": 0.0,
+        "sidecar": 0.001
+      },
+      "palette_sourcefree": {
+        "mean_luma": 0.5197,
+        "cyan_pct": 3.59,
+        "emerald_pct": 7.79,
+        "gold_pct": 1.21,
+        "snow_bright_pct": 12.79
+      },
+      "palette_naive": {
+        "mean_luma": 0.4642,
+        "cyan_pct": 4.01,
+        "emerald_pct": 5.41,
+        "gold_pct": 0.25,
+        "snow_bright_pct": 21.37
+      },
+      "palette_sidecar": {
+        "mean_luma": 0.5042,
+        "cyan_pct": 3.43,
+        "emerald_pct": 7.11,
+        "gold_pct": 0.72,
+        "snow_bright_pct": 13.35
+      }
+    }
+  },
+  "cross_variation_sensitivity": {
+    "base": 0.3863,
+    "naive": 0.318,
+    "sourcefree": 0.3421,
+    "sidecar": 0.3332
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "frames": 73,
+  "files": {
+    "base": "h3_base-refined_00001_.mp4",
+    "naive": "h3_naive-refined_00001_.mp4",
+    "hub": "h3_hub_tuned-refined_00002_.mp4"
+  },
+  "l1_naive_vs_base": 0.2206,
+  "l1_hub_vs_base": 0.2107,
+  "effect_retention_ratio": 0.955,
+  "motion_energy": {
+    "base": 0.044,
+    "naive": 0.0857,
+    "hub": 0.0794
+  },
+  "speckle_ppm": {
+    "base": 1089.1,
+    "naive": 866.7,
+    "hub": 880.2
+  },
+  "shadow_crush_pct": {
+    "base": 5.05,
+    "naive": 5.825,
+    "hub": 2.831
+  },
+  "highlight_clip_pct": {
+    "base": 1.777,
+    "naive": 1.216,
+    "hub": 2.142
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "last_node_id": 6,
+  "last_link_id": 5,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [60, 120],
+      "size": [320, 82],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        { "name": "MODEL", "type": "MODEL", "links": [1], "slot_index": 0 }
+      ],
+      "properties": { "Node name for S&R": "UNETLoader" },
+      "widgets_values": ["minimax_h3_ref2va_pruned_bf16.safetensors", "default"]
+    },
+    {
+      "id": 2,
+      "type": "UniversalLoRAScheduleOverride",
+      "pos": [60, 260],
+      "size": [320, 330],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "outputs": [
+        { "name": "schedule_override", "type": "LORA_HUB_SCHEDULE", "links": [2], "slot_index": 0 }
+      ],
+      "properties": { "Node name for S&R": "UniversalLoRAScheduleOverride" },
+      "widgets_values": [false, 0.65, 1.0, 0.2, 0.25, 0.95, 0.45, 0.1, 0.6, 0.75, 0.4, 0.95, 0.45]
+    },
+    {
+      "id": 3,
+      "type": "UniversalLoRAHub",
+      "pos": [440, 80],
+      "size": [420, 820],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        { "name": "model", "type": "MODEL", "link": 1 },
+        { "name": "clip", "type": "CLIP", "link": null },
+        { "name": "schedule_override", "type": "LORA_HUB_SCHEDULE", "link": 2 }
+      ],
+      "outputs": [
+        { "name": "model", "type": "MODEL", "links": [3], "slot_index": 0 },
+        { "name": "clip", "type": "CLIP", "links": [], "slot_index": 1 },
+        { "name": "hub_report", "type": "STRING", "links": [4], "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "UniversalLoRAHub" },
+      "widgets_values": [
+        "balanced",
+        "DWD_Ultraframe.safetensors", 1.0,
+        "DaSiWa-MMH3-Motion-Combat-Reasoning_r128.safetensors", 0.9, "motion",
+        "Kinetic_SakugaV3.safetensors", 0.65, "motion",
+        "Sakuga_Style_H3.safetensors", 0.85, "style",
+        "none", 1.0, "style",
+        "none", 1.0, "style",
+        "CROWN_H3_VFX_Combat_Boost_V2_r64.safetensors", 1.15, "vfx",
+        "none", 1.0, "vfx",
+        "none", 1.0, "auto",
+        true,
+        false,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        "auto",
+        false,
+        "adapted_h3_sakuga_stack.safetensors"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "Note",
+      "pos": [920, 80],
+      "size": [340, 180],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "Universal LoRA Hub — MiniMax H3 3+1 Multi-LoRA Stack\n\n1. Tier 0 (DWD_Ultraframe) automatically loads FIRST at 1.0.\n2. Live model.patches SVD projects Motion/Style/VFX LoRAs out of the 4-step trajectory.\n3. Two-Pass Streaming TIES + Mutual Orthogonalization + Per-Role sample_sigmas Scheduling run automatically (<1s).\n4. Wire `model` directly into your SamplerCustomAdvanced / 3+1 sampler!"
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 3, 0, "MODEL"],
+    [2, 2, 0, 3, 2, "LORA_HUB_SCHEDULE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": { "scale": 0.9, "offset": [0, 0] }
+  },
+  "version": 0.4
+}

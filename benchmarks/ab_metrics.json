@@ -1,0 +1,108 @@
+{
+  "scenario_1_3p1_trajectory": {
+    "naive": {
+      "parallel_velocity_drift": 0.6868,
+      "orthogonal_concept_signal": 1.3684,
+      "endpoint_trajectory_err": 0.1883
+    },
+    "hub_balanced": {
+      "parallel_velocity_drift": 0.1359,
+      "orthogonal_concept_signal": 0.3435,
+      "endpoint_trajectory_err": 0.0388
+    },
+    "hub_strict_safe": {
+      "parallel_velocity_drift": 0.052,
+      "orthogonal_concept_signal": 0.2172,
+      "endpoint_trajectory_err": 0.0245
+    },
+    "parallel_drift_reduction_pct": 80.2,
+    "endpoint_err_reduction_pct": 79.4,
+    "signal_to_drift_ratio_naive": 1.99,
+    "signal_to_drift_ratio_hub": 2.53
+  },
+  "scenario_2_8lora_blowout": {
+    "naive": {
+      "combined_spectral_norm": 6.985,
+      "activation_burnout_pct": 14.47,
+      "max_abs_spike": 13.32
+    },
+    "hub_balanced": {
+      "combined_spectral_norm": 3.715,
+      "activation_burnout_pct": 0.25,
+      "max_abs_spike": 4.73
+    },
+    "hub_strict_safe": {
+      "combined_spectral_norm": 3.018,
+      "activation_burnout_pct": 0.23,
+      "max_abs_spike": 4.62
+    },
+    "base_clean_reference_burnout_pct": 0.23,
+    "spectral_blowout_reduction_x": 1.88,
+    "ties_conflict_layers_resolved": 16
+  },
+  "scenario_3_anisotropic_ridge": {
+    "naive_identity": {
+      "r2": 0.2815,
+      "mse": 6.3149
+    },
+    "rigid_procrustes_unfiltered": {
+      "r2": 0.2982,
+      "mse": 6.1686
+    },
+    "sink_filtered_ridge_hub": {
+      "r2": 0.99948,
+      "mse": 0.00459
+    },
+    "mse_improvement_vs_naive_x": 1375.7,
+    "mse_improvement_vs_procrustes_x": 1343.8
+  },
+  "scenario_4_creator_control": {
+    "strengths": [
+      0.5,
+      1.0,
+      1.5,
+      2.0,
+      3.0,
+      4.0
+    ],
+    "hard_ceiling_nanny_norms": [
+      0.4065,
+      0.45,
+      0.45,
+      0.45,
+      0.45,
+      0.45
+    ],
+    "hub_proportional_norms": [
+      0.4065,
+      0.45,
+      0.675,
+      0.9,
+      1.35,
+      1.8
+    ],
+    "hub_unleashed_norms": [
+      0.4065,
+      0.813,
+      1.2195,
+      1.626,
+      2.4391,
+      3.2521
+    ],
+    "ratio_3x_vs_1x_nanny": 1.0,
+    "ratio_3x_vs_1x_hub_proportional": 3.0
+  },
+  "scenario_5_33b_streaming": {
+    "layer_shape": "5376x5376",
+    "rank": 32,
+    "stacked_loras": 8,
+    "layers_benchmarked": 8,
+    "pass1_streaming_sec": 0.427,
+    "total_two_pass_sec": 0.964,
+    "ms_per_layer": 120.5,
+    "naive_dense_materialization_mb": 7056.0,
+    "streaming_chunk_working_mb": 84.0,
+    "memory_reduction_x": 84.0,
+    "python_peak_mb": 0.06
+  }
+}

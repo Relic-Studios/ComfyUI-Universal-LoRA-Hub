@@ -1,0 +1,8 @@
+{
+  "naive_video": "/home/zappaidan/h3studio/tmp/ulh_ab_out/minimax_h3/ulh_ab/h3_naive-refined_00001_.mp4",
+  "hub_video": "/home/zappaidan/h3studio/tmp/ulh_ab_out/minimax_h3/ulh_ab/h3_hub-refined_00001_.mp4",
+  "sbs_video": "/home/zappaidan/h3studio/tmp/ulh_ab_out/minimax_h3/h3_ab_dwd_ultraframe_3lora_sbs.mp4",
+  "strip_png": "/home/zappaidan/h3studio/tmp/ulh_ab_out/minimax_h3/h3_ab_dwd_ultraframe_3lora_strip.png",
+  "time_naive_s": 34.13,
+  "time_hub_s": 70.07
+}

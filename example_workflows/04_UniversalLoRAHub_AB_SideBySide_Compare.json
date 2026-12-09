@@ -1,0 +1,152 @@
+{
+  "last_node_id": 10,
+  "last_link_id": 12,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "pos": [40, 220],
+      "size": [300, 98],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "outputs": [
+        { "name": "MODEL", "type": "MODEL", "links": [1, 4], "slot_index": 0 },
+        { "name": "CLIP", "type": "CLIP", "links": [5], "slot_index": 1 },
+        { "name": "VAE", "type": "VAE", "links": [], "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "CheckpointLoaderSimple" },
+      "widgets_values": ["flux1-dev-fp8.safetensors"]
+    },
+    {
+      "id": 2,
+      "type": "LoraLoaderModelOnly",
+      "pos": [390, 60],
+      "size": [280, 82],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [{ "name": "model", "type": "MODEL", "link": 1 }],
+      "outputs": [{ "name": "MODEL", "type": "MODEL", "links": [2], "slot_index": 0 }],
+      "properties": { "Node name for S&R": "LoraLoaderModelOnly" },
+      "widgets_values": ["Hyper-FLUX.1-dev-8steps-lora.safetensors", 1.0]
+    },
+    {
+      "id": 3,
+      "type": "LoraLoaderModelOnly",
+      "pos": [700, 60],
+      "size": [280, 82],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [{ "name": "model", "type": "MODEL", "link": 2 }],
+      "outputs": [{ "name": "MODEL", "type": "MODEL", "links": [3], "slot_index": 0 }],
+      "properties": { "Node name for S&R": "LoraLoaderModelOnly" },
+      "widgets_values": ["anime_style_lora.safetensors", 1.0]
+    },
+    {
+      "id": 4,
+      "type": "LoraLoaderModelOnly",
+      "pos": [1010, 60],
+      "size": [280, 82],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [{ "name": "model", "type": "MODEL", "link": 3 }],
+      "outputs": [{ "name": "MODEL", "type": "MODEL", "links": [], "slot_index": 0 }],
+      "properties": { "Node name for S&R": "LoraLoaderModelOnly" },
+      "widgets_values": ["dramatic_lighting_vfx.safetensors", 1.0]
+    },
+    {
+      "id": 5,
+      "type": "UniversalLoRAHub",
+      "pos": [390, 240],
+      "size": [420, 820],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        { "name": "model", "type": "MODEL", "link": 4 },
+        { "name": "clip", "type": "CLIP", "link": 5 }
+      ],
+      "outputs": [
+        { "name": "model", "type": "MODEL", "links": [], "slot_index": 0 },
+        { "name": "clip", "type": "CLIP", "links": [], "slot_index": 1 },
+        { "name": "hub_report", "type": "STRING", "links": [], "slot_index": 2 }
+      ],
+      "properties": { "Node name for S&R": "UniversalLoRAHub" },
+      "widgets_values": [
+        "balanced",
+        "Hyper-FLUX.1-dev-8steps-lora.safetensors", 1.0,
+        "none", 1.0, "motion",
+        "none", 1.0, "motion",
+        "anime_style_lora.safetensors", 1.0, "style",
+        "none", 1.0, "style",
+        "none", 1.0, "style",
+        "dramatic_lighting_vfx.safetensors", 1.0, "vfx",
+        "none", 1.0, "vfx",
+        "none", 1.0, "auto",
+        true,
+        false,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+        "auto",
+        false,
+        "ab_adapted_stack.safetensors"
+      ]
+    },
+    {
+      "id": 6,
+      "type": "UniversalLoRAABCompare",
+      "pos": [1380, 220],
+      "size": [340, 210],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        { "name": "baseline_images", "type": "IMAGE", "link": null },
+        { "name": "hub_images", "type": "IMAGE", "link": null }
+      ],
+      "outputs": [
+        { "name": "ab_comparison", "type": "IMAGE", "links": [], "slot_index": 0 },
+        { "name": "ab_report", "type": "STRING", "links": [], "slot_index": 1 }
+      ],
+      "properties": { "Node name for S&R": "UniversalLoRAABCompare" },
+      "widgets_values": [
+        "A: NAIVE ADDITIVE STACK",
+        "B: UNIVERSAL LORA HUB",
+        true,
+        4.0
+      ]
+    },
+    {
+      "id": 7,
+      "type": "Note",
+      "pos": [920, 260],
+      "size": [400, 200],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "Side-by-Side A/B Verification Workflow\n\n- Top branch (Nodes 2 -> 3 -> 4): Naive additive Load LoRA chain.\n- Bottom branch (Node 5): Exact same LoRAs & strengths through UniversalLoRAHub.\n- Wire both branches through identical-seed KSamplers + VAE Decode into UniversalLoRAABCompare (Node 6) to inspect side-by-side panels, 4x diff/burnout heatmaps, and highlight clipping / speckle metrics!"
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "MODEL"],
+    [2, 2, 0, 3, 0, "MODEL"],
+    [3, 3, 0, 4, 0, "MODEL"],
+    [4, 1, 0, 5, 0, "MODEL"],
+    [5, 1, 1, 5, 1, "CLIP"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": { "scale": 0.8, "offset": [0, 0] }
+  },
+  "version": 0.4
+}

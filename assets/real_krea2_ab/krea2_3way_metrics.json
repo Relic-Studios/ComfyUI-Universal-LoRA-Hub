@@ -1,0 +1,35 @@
+{
+  "test1_photoreal_4lora": {
+    "l1_naive_vs_base": 0.2978,
+    "l1_hub_vs_base": 0.1963,
+    "effect_retention_ratio": 0.659,
+    "base_speckle_ppm": 228.9,
+    "naive_speckle_ppm": 8527.8,
+    "hub_speckle_ppm": 3948.2,
+    "base_shadow_crush_pct": 0.789,
+    "naive_shadow_crush_pct": 0.101,
+    "hub_shadow_crush_pct": 0.025
+  },
+  "test2_stylized_4lora": {
+    "l1_naive_vs_base": 0.1413,
+    "l1_hub_vs_base": 0.1162,
+    "effect_retention_ratio": 0.823,
+    "base_speckle_ppm": 199.3,
+    "naive_speckle_ppm": 2725.6,
+    "hub_speckle_ppm": 1421.0,
+    "base_shadow_crush_pct": 0.003,
+    "naive_shadow_crush_pct": 10.131,
+    "hub_shadow_crush_pct": 4.492
+  },
+  "test3_4step_turbo": {
+    "l1_naive_vs_base": 0.155,
+    "l1_hub_vs_base": 0.1135,
+    "effect_retention_ratio": 0.732,
+    "base_speckle_ppm": 438.7,
+    "naive_speckle_ppm": 1437.2,
+    "hub_speckle_ppm": 1825.3,
+    "base_shadow_crush_pct": 4.295,
+    "naive_shadow_crush_pct": 7.11,
+    "hub_shadow_crush_pct": 4.473
+  }
+}
