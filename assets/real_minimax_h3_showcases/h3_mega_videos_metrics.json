@@ -1,0 +1,84 @@
+{
+  "times_sec": {
+    "m1_wushu_rooftop_duel": {
+      "base": 28.14,
+      "naive": 17.03,
+      "hub": 43.05
+    },
+    "m2_orb360_mech_hangar": {
+      "base": 22.04,
+      "naive": 17.02,
+      "hub": 62.22
+    },
+    "m3_kof_arcade_combo": {
+      "base": 22.03,
+      "naive": 17.03,
+      "hub": 39.04
+    }
+  },
+  "showcases": {
+    "m1_wushu_rooftop_duel": {
+      "l1_naive_vs_base": 0.1285,
+      "l1_hub_vs_base": 0.1012,
+      "effect_retention_ratio": 0.788,
+      "motion": {
+        "base": 0.0276,
+        "naive": 0.038,
+        "hub": 0.0272
+      },
+      "shadow_crush_pct": {
+        "base": 11.324,
+        "naive": 15.765,
+        "hub": 15.034
+      },
+      "speckle_ppm": {
+        "base": 2225.0,
+        "naive": 2965.5,
+        "hub": 2884.3
+      },
+      "gif_mb": 3.81
+    },
+    "m2_orb360_mech_hangar": {
+      "l1_naive_vs_base": 0.1866,
+      "l1_hub_vs_base": 0.1738,
+      "effect_retention_ratio": 0.932,
+      "motion": {
+        "base": 0.0278,
+        "naive": 0.0511,
+        "hub": 0.0502
+      },
+      "shadow_crush_pct": {
+        "base": 0.699,
+        "naive": 8.167,
+        "hub": 9.444
+      },
+      "speckle_ppm": {
+        "base": 2745.4,
+        "naive": 1091.8,
+        "hub": 777.7
+      },
+      "gif_mb": 4.58
+    },
+    "m3_kof_arcade_combo": {
+      "l1_naive_vs_base": 0.2466,
+      "l1_hub_vs_base": 0.2543,
+      "effect_retention_ratio": 1.031,
+      "motion": {
+        "base": 0.0369,
+        "naive": 0.0853,
+        "hub": 0.0831
+      },
+      "shadow_crush_pct": {
+        "base": 1.445,
+        "naive": 3.463,
+        "hub": 5.882
+      },
+      "speckle_ppm": {
+        "base": 2742.1,
+        "naive": 2017.9,
+        "hub": 3270.2
+      },
+      "gif_mb": 3.8
+    }
+  }
+}

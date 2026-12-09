@@ -1,0 +1,121 @@
+{
+  "scenarios": {
+    "g1_cyberpunk_neon_alley": {
+      "l1_naive_vs_base": 0.163,
+      "l1_hub_vs_base": 0.1113,
+      "effect_retention_ratio": 0.683,
+      "speckle_ppm": {
+        "base": 3379.8,
+        "naive": 16673.1,
+        "hub": 10449.4
+      },
+      "shadow_crush_pct": {
+        "base": 0.004,
+        "naive": 0.513,
+        "hub": 0.214
+      }
+    },
+    "g2_practical_creature": {
+      "l1_naive_vs_base": 0.1268,
+      "l1_hub_vs_base": 0.1454,
+      "effect_retention_ratio": 1.146,
+      "speckle_ppm": {
+        "base": 8359.0,
+        "naive": 7633.2,
+        "hub": 7727.6
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.336,
+        "hub": 0.0
+      }
+    },
+    "g3_dark_fantasy_90s_anime": {
+      "l1_naive_vs_base": 0.1956,
+      "l1_hub_vs_base": 0.1571,
+      "effect_retention_ratio": 0.803,
+      "speckle_ppm": {
+        "base": 19066.8,
+        "naive": 14554.0,
+        "hub": 12385.4
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.078,
+        "hub": 0.013
+      }
+    },
+    "g4_sahara_sandstorm_ruins": {
+      "l1_naive_vs_base": 0.2062,
+      "l1_hub_vs_base": 0.154,
+      "effect_retention_ratio": 0.747,
+      "speckle_ppm": {
+        "base": 1456.1,
+        "naive": 24002.3,
+        "hub": 7936.5
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.001,
+        "hub": 0.0
+      }
+    },
+    "g5_underwater_bioluminescent": {
+      "l1_naive_vs_base": 0.1056,
+      "l1_hub_vs_base": 0.069,
+      "effect_retention_ratio": 0.654,
+      "speckle_ppm": {
+        "base": 2773.7,
+        "naive": 14864.5,
+        "hub": 12763.1
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.009,
+        "hub": 0.0
+      }
+    },
+    "g6_colored_pencil_venice": {
+      "l1_naive_vs_base": 0.2274,
+      "l1_hub_vs_base": 0.178,
+      "effect_retention_ratio": 0.783,
+      "speckle_ppm": {
+        "base": 10594.4,
+        "naive": 34963.6,
+        "hub": 26964.2
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.017,
+        "hub": 0.0
+      }
+    },
+    "g7_editorial_macro_portrait": {
+      "l1_naive_vs_base": 0.1953,
+      "l1_hub_vs_base": 0.1673,
+      "effect_retention_ratio": 0.857,
+      "speckle_ppm": {
+        "base": 4314.4,
+        "naive": 9554.9,
+        "hub": 6847.4
+      },
+      "shadow_crush_pct": {
+        "base": 0.0,
+        "naive": 0.442,
+        "hub": 0.623
+      }
+    }
+  },
+  "feature_proofs": {
+    "inline_filter_g1": {
+      "l1_filter_vs_base": 0.1152,
+      "speckle_naive": 16673.1,
+      "speckle_filter": 12519.8
+    },
+    "creator_control_presets": {
+      "dBase_strict_safe_1x": 0.0857,
+      "dBase_balanced_1x": 0.0871,
+      "dBase_unleashed_2_5x": 0.1585
+    }
+  }
+}
