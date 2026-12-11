@@ -89,6 +89,8 @@ Import any of these directly into ComfyUI (`File → Open` or drag-and-drop):
 
 ## 6. Troubleshooting & FAQ
 
+- **"Will this work with [Z-Image Turbo / Flux / Pony / Illustrious / HunyuanVideo / Wan / LTX / Chroma / my custom checkpoint]?"**
+  - **Yes!** `UniversalLoRAHub` and `UniversalLoRAFilter` resolve layer keys dynamically through ComfyUI's native `comfy.lora.model_lora_keys_unet()` instead of hardcoding architectures. If ComfyUI's stock `Load LoRA` supports a model, this supports it out of the box — and automatically detects its step schedule (`4-step`, `8-step`, `3+1`, or `20–50 step`) and block depth (`blocks.N`, `layers.N`, `double_blocks.N`, `transformer_blocks.N`, `input_blocks.N`, etc.). For sensitive 4–8 step distilled models like Z-Image Turbo, try `balanced` or `strict_safe` first (or drop `UniversalLoRAFilter` right after your existing `Load LoRA` chain with zero rewiring).
 - **"My LoRA effect feels slightly stronger or softer than I want."**
   - Sliders run unrestricted from **`-4.0` to `+4.0`**. Push any individual slot to `1.3–2.5`, or switch `preset` to `unleashed` for zero energy caps!
 - **"I'm running a 26–33B model on 24–32 GB VRAM and want zero OOM risk."**

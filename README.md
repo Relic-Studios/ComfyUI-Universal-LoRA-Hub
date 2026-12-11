@@ -1,10 +1,12 @@
 # ComfyUI-Universal-LoRA-Hub
 
-A standalone, **architecture-agnostic, 100% source-free** ComfyUI Multi-LoRA Stack Orchestrator, Inline Chain Filter, and A/B/C Verification Suite for **BOTH Image AND Video diffusion models**:
+A standalone, **architecture-agnostic, 100% source-free** ComfyUI Multi-LoRA Stack Orchestrator, Zero-Rewire Inline Chain Filter, and A/B/C Verification Suite that **works with virtually EVERY ComfyUI Image and Video diffusion model out of the box**.
 
-- **Video**: MiniMax H3 + **DWD UltraFrame** (`1+1` / `2+1` / `3+1` Zero-VAE & `10-step`, including Diffusers `swap_scale_shift` & joint AV `NestedTensor` latents), Wan 2.1 / 2.2, LTX-2
-- **Image**: Kroma v0.3.1 Turbo OPD (`26.3 GB` BF16), Krea 2 (Turbo 8-step & 4-step / Raw), Flux.1 (Dev / Schnell / Krea), SDXL (`Conv2d` / LoCon & Tucker `lora_mid`), SD 3.5, Qwen-Image, Chroma
-- **Adapter Formats**: Standard LoRA, LoCon (`Conv2d` / `Conv3d`), Tucker `lora_mid`, DoRA (`dora_scale`), LyCORIS LoHa & LoKr, full-weight / `comfy_quant` DWD adapters, and ComfyUI `WeightAdapter` objects
+> **Universal Compatibility — Works With Virtually Every ComfyUI Image & Video Model Out of the Box**:  
+> Because `UniversalLoRAHub` and `UniversalLoRAFilter` resolve layer keys dynamically through ComfyUI's native `comfy.lora.model_lora_keys_unet()` (plus built-in Diffusers & `swap_scale_shift` fallbacks) instead of hardcoding architectures, **if ComfyUI's stock `Load LoRA` supports a model, this works with it automatically — even if your specific model isn't pictured in our showcase galleries yet!** That includes **Z-Image Turbo**, **Flux.1 / Flux.2**, **Kroma**, **Krea 2** (Turbo & Raw), **SDXL / Pony / Illustrious**, **SD 3.5**, **Qwen-Image**, **Chroma**, **Lumina 2 / NextDiT**, **HiDream**, **MiniMax H3 + DWD UltraFrame** (`1+1` / `2+1` / `3+1` / `10-step`), **Wan 2.1 / 2.2**, **LTX-Video / LTX-2**, **HunyuanVideo**, **CogVideoX**, and new models as ComfyUI adds them.
+
+- **Every Major Adapter Format**: Standard LoRA, LoCon (`Conv2d` / `Conv3d`), Tucker `lora_mid`, DoRA (`dora_scale`), LyCORIS LoHa & LoKr, full-weight / `comfy_quant` DWD adapters, and ComfyUI `WeightAdapter` objects
+- **Every Step Schedule**: Automatically detects and adapts to few-step distilled models (`1+1`, `2+1`, `3+1`, `4-step`, `8-step`) as well as standard `20–50` step schedules via live `sample_sigmas`
 - **Zero Second Model Loaded · Creator Control First (`-4.0..+4.0`, Zero Silent Nanny Clamping) · `--fast` `ModelPatcherDynamic` & Zero-VRAM Streaming Compatible**
 
 ---
