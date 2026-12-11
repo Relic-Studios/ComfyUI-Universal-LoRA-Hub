@@ -86,6 +86,20 @@ python scripts/run_ab_benchmark.py
 
 ## Installation & Quick Start
 
+### Option 1: ComfyUI-Manager (1-Click Install)
+1. Open **ComfyUI Manager → Custom Nodes Manager** (or **Install via Git URL**).
+2. Search **`ComfyUI Universal LoRA Hub`** *(PR submitted to `ComfyUI-Manager`)* — or click **Install via Git URL** and paste:
+   ```text
+   https://github.com/Relic-Studios/ComfyUI-Universal-LoRA-Hub
+   ```
+3. Restart ComfyUI.
+
+### Option 2: `comfy-cli` (Comfy Registry)
+```bash
+comfy node registry-install comfyui-universal-lora-hub
+```
+
+### Option 3: Manual `git clone`
 ```bash
 cd ComfyUI/custom_nodes
 git clone https://github.com/Relic-Studios/ComfyUI-Universal-LoRA-Hub.git
