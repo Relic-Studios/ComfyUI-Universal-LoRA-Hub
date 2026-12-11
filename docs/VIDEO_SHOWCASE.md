@@ -1,12 +1,13 @@
-# Real 33B MiniMax H3 Video Showcase (`DWD_Ultraframe 3+1`)
+# Real 33B MiniMax H3 + **DWD UltraFrame** (`3+1` Zero-VAE) Video Showcase
 
-Every video below was rendered live on an RTX 5090 running **33B MiniMax H3 `DWD_Ultraframe` (`3+1` Zero-VAE, `24 fps`, `73f`)** with **identical prompts, seeds, models, and LoRA strengths**.
+> **Engine Used for Every Video Below**: **33B MiniMax H3 + `DWD UltraFrame` (`3+1` Zero-VAE, `Exp1E sa6`, `24 fps`, `73f`)** running live on an RTX 5090 with **identical prompts, seeds, models, and LoRA strengths**.  
+> `UniversalLoRAHub` automatically detects upstream **DWD UltraFrame** patches in `model.patches` as **Tier 0**, extracts their exact distillation subspaces live (zero second model!), and schedules every concept LoRA cleanly across Stage 1 (`3` steps) and the Stage-2 DWD Zero-VAE pixel-refine step (`+1`).
 
 Inline animated previews auto-play directly below; click the **Full 24 fps MP4** link under any showcase to download/watch full-resolution video with audio!
 
 ---
 
-## Part 1 — Multi-Environment & Multi-LoRA Stack Showcases (100% Source-Free — Zero Sidecar!)
+## Part 1 — DWD UltraFrame (`3+1`) Multi-Environment & Multi-LoRA Stack Showcases (100% Source-Free!)
 
 ### 1. Live-Action Hong Kong Wushu Rooftop Duel (4 Stacked Motion & Camera LoRAs)
 Stack: `wushu_h3_r2v_v7_2000` (`1.0`) + `DaSiWa-MMH3-Motion-Combat-Reasoning_r128` (`0.9`) + `camera_motion_h3_lora_v1_3000` (`0.85`) + `H3_Dutch_Angle_Slider_v1` (`0.85`) · `864×1536`, `73f`, Seed `101` · Render time: **`43.0s`**
@@ -41,7 +42,7 @@ Stack: `kinetix_combat_bridge_kof_pro_v2.1` (`1.05`) + `DaSiWa-MMH3-Motion-Comba
 
 ---
 
-## Part 2 — 4-Way Prompt-Adherence & Source-Free vs. Plato's Key Sidecar Suite
+## Part 2 — DWD UltraFrame (`3+1`) 4-Way Prompt-Adherence & Source-Free vs. Plato's Key Sidecar Suite
 
 Heavy 4-LoRA stack (`DaSiWa 1.0` + `camera_motion 0.85` + `H3_Ref2V_Anime_Slider 1.0` + `CROWN 1.25`) tested across **3 targeted prompt variations** (same Seed `42`, `864×1536`, `73f`):
 - **Panel A**: `BASE (0 LoRAs)` — ground-truth prompt adherence
@@ -82,7 +83,7 @@ Heavy 4-LoRA stack (`DaSiWa 1.0` + `camera_motion 0.85` + `H3_Ref2V_Anime_Slider
 
 ---
 
-## Part 3 — 3-LoRA High-Res (`1088×1920`) Shrine Sword Clash
+## Part 3 — DWD UltraFrame (`3+1`) High-Res (`1088×1920`) 3-LoRA Shrine Sword Clash
 Stack: `DaSiWa 1.0` + `H3_Ref2V_Anime_Slider 1.0` + `CROWN 1.25` · `1088×1920`, `73f`, Seed `42`
 - **`95.5%` full LoRA shift (`L1 vs Base = 0.211` vs Naive `0.221`)**, **`1.80×` Base motion energy**, **`-51.4%` less shadow crush (`5.83% → 2.83%`)** vs Naive's cramped opening crop and melted red-smudge finale.
 - Full MP4: [`h3_3way_base_naive_hub.mp4`](../assets/real_minimax_h3_ab/h3_3way_base_naive_hub.mp4)
@@ -91,7 +92,7 @@ Stack: `DaSiWa 1.0` + `H3_Ref2V_Anime_Slider 1.0` + `CROWN 1.25` · `1088×1920`
 
 ---
 
-## Performance on 33B MiniMax H3 (`RTX 5090`, DynamicVRAM)
+## Performance on 33B MiniMax H3 + DWD UltraFrame (`3+1`, RTX 5090 DynamicVRAM)
 
 | Pipeline Stage | Before Zero-Thrash Fusion | After Cross-Role Fusion + Zero-VRAM Streaming | Speedup |
 | :--- | :---: | :---: | :---: |

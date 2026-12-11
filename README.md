@@ -2,7 +2,7 @@
 
 A standalone, **architecture-agnostic, 100% source-free** ComfyUI Multi-LoRA Stack Orchestrator, Inline Chain Filter, and A/B/C Verification Suite for **BOTH Image AND Video diffusion models**:
 
-- **Video**: MiniMax H3 (`1+1` / `2+1` / `3+1` / `10-step`, including Diffusers `swap_scale_shift` & joint AV `NestedTensor` latents), Wan 2.1 / 2.2, LTX-2
+- **Video**: MiniMax H3 + **DWD UltraFrame** (`1+1` / `2+1` / `3+1` Zero-VAE & `10-step`, including Diffusers `swap_scale_shift` & joint AV `NestedTensor` latents), Wan 2.1 / 2.2, LTX-2
 - **Image**: Kroma v0.3.1 Turbo OPD (`26.3 GB` BF16), Krea 2 (Turbo 8-step & 4-step / Raw), Flux.1 (Dev / Schnell / Krea), SDXL (`Conv2d` / LoCon & Tucker `lora_mid`), SD 3.5, Qwen-Image, Chroma
 - **Adapter Formats**: Standard LoRA, LoCon (`Conv2d` / `Conv3d`), Tucker `lora_mid`, DoRA (`dora_scale`), LyCORIS LoHa & LoKr, full-weight / `comfy_quant` DWD adapters, and ComfyUI `WeightAdapter` objects
 - **Zero Second Model Loaded · Creator Control First (`-4.0..+4.0`, Zero Silent Nanny Clamping) · `--fast` `ModelPatcherDynamic` & Zero-VRAM Streaming Compatible**
@@ -14,7 +14,7 @@ A standalone, **architecture-agnostic, 100% source-free** ComfyUI Multi-LoRA Sta
 | Guide | What's Inside |
 | :--- | :--- |
 | **[Image Comparison Gallery (23 Real Strips)](docs/IMAGE_GALLERY.md)** | Full 3-way & 4-way RTX 5090 visual comparisons across **Kroma v0.3.1 BF16** & **Krea 2 Turbo** (cyberpunk neon, practical creatures, 90s dark fantasy anime, Sahara ruins, underwater trench, colored pencil, studio portrait, 4-step Turbo, prompt-variation anti-mode-collapse, `unleashed @ 2.5×`, and `UniversalLoRAFilter` zero-rewire parity) |
-| **[33B MiniMax H3 Video Showcase (7 Live GIFs + 10 MP4s)](docs/VIDEO_SHOWCASE.md)** | Inline auto-playing 3-way & 4-way video comparisons across **Wushu Rooftop Duel**, **360° Orbital Mech Hangar**, **KOF Arcade Street Combo**, **Cyan Shrine**, **Gold Daggers Snow Standoff**, **Emerald Daylight Orbit**, Source-Free vs. Plato's Key Sidecar A/B, and `2.81×` Stage-1 speedup metrics |
+| **[33B MiniMax H3 + DWD UltraFrame Video Showcase (7 Live GIFs + 10 MP4s)](docs/VIDEO_SHOWCASE.md)** | Inline auto-playing 3-way & 4-way **DWD UltraFrame (`3+1` Zero-VAE)** video comparisons across **Wushu Rooftop Duel**, **360° Orbital Mech Hangar**, **KOF Arcade Street Combo**, **Cyan Shrine**, **Gold Daggers Snow Standoff**, **Emerald Daylight Orbit**, Source-Free vs. Plato's Key Sidecar A/B, and `2.81×` Stage-1 speedup metrics |
 | **[Architecture, Math & Tuning Reference](docs/ARCHITECTURE_AND_MATH.md)** | Deep dive into all 4 stages (Tier-0 safety net, Two-Pass Streaming TIES, Norm-Preserving Distillation Null-Space Rotation, Pythagorean Orthogonal-Sum Budget, Plato's Key Ridge Sidecars, Live `sample_sigmas` Scheduling, Cross-Role Fused Zero-VRAM Stage-4 hooks) + preset/knob cheat sheet |
 | **[Workflow & Node Setup Guide](docs/WORKFLOW_GUIDE.md)** | Slot assignment cheat sheet for all 5 nodes, zero-rewire `UniversalLoRAFilter` setup, 1-click `.safetensors` export, automated CLI A/B harness, and troubleshooting FAQ |
 | **[Controlled 5-Scenario Quantitative Benchmark](benchmarks/ab_report.md)** | Reproducible mathematical A/B report (`80.2%` trajectory drift cut, `84×` 33B memory reduction, `R² = 0.99948` sink-filtered Ridge, exact `3.0×` proportional scaling) |
@@ -25,16 +25,16 @@ A standalone, **architecture-agnostic, 100% source-free** ComfyUI Multi-LoRA Sta
 
 > Every hero example below uses **identical models, prompts, seeds, steps, and LoRA strengths**.
 
-### 1. Real 33B MiniMax H3 (`3+1` Video) — 4-Way Prompt Adherence (100% Source-Free + Optional Sidecar)
-Stack: `DaSiWa 1.0` + `camera_motion 0.85` + `H3_Ref2V_Anime_Slider 1.0` + `CROWN 1.25` · `864×1536`, `73f`, Seed `42`
+### 1. Real 33B MiniMax H3 + **DWD UltraFrame** (`3+1` Zero-VAE Video) — 4-Way Prompt Adherence (100% Source-Free + Optional Sidecar)
+Engine: **DWD UltraFrame (`3+1`)** · Stack: `DaSiWa 1.0` + `camera_motion 0.85` + `H3_Ref2V_Anime_Slider 1.0` + `CROWN 1.25` · `864×1536`, `73f`, Seed `42`
 - **Naive 4-LoRA (`B`)** blurs out faces (`0:00`), flattens warm golden-hour sunlight into grey (`luma=0.464`), turns the crystalline ice golem into dull grey stone, and suffers cross-prompt mode collapse (`0.3180`).
 - **`UniversalLoRAHub` Source-Free (`C`, zero sidecar, `40.0s`)** achieves the **highest cross-variation prompt sensitivity of all LoRA stacks (`0.3421`)** while keeping **`82%–99.5%`** full 4-LoRA action/cuts, brightest emerald VFX (`7.79%`, `+44%` vs Naive), warm golden daylight (`luma=0.520`), `0.000%` shadow crush, and a gleaming frost-blue ice golem raising its crystal shield!
-- See all **7 live animated video comparisons & full 24 fps MP4s** in **[`docs/VIDEO_SHOWCASE.md`](docs/VIDEO_SHOWCASE.md)**.
+- See all **7 live animated DWD UltraFrame video comparisons & full 24 fps MP4s** in **[`docs/VIDEO_SHOWCASE.md`](docs/VIDEO_SHOWCASE.md)**.
 
 ![MiniMax H3 V3 4-Way Emerald Daylight Orbit](assets/real_minimax_h3_adherence/h3_4way_v3_emerald_daylight_orbit.gif)
 
-### 2. Real 33B MiniMax H3 — Neon Street Arcade Fighter Combo (`100%` Source-Free)
-Stack: `kinetix_combat_bridge_kof_pro_v2.1` (`1.05`) + `DaSiWa` (`0.95`) + `H3_Ref2V_Anime_Slider` (`1.0`) + `CROWN` (`1.2`) · Render time: **`39.0s`**
+### 2. Real 33B MiniMax H3 + **DWD UltraFrame** (`3+1`) — Neon Street Arcade Fighter Combo (`100%` Source-Free)
+Engine: **DWD UltraFrame (`3+1`)** · Stack: `kinetix_combat_bridge_kof_pro_v2.1` (`1.05`) + `DaSiWa` (`0.95`) + `H3_Ref2V_Anime_Slider` (`1.0`) + `CROWN` (`1.2`) · Render time: **`39.0s`**
 - **Naive (`B`)** drops the glowing electric-violet fist lightning in `0:00` and crops the rival's face off-screen at `0:02`.
 - **`UniversalLoRAHub` (`C`)** retains **`103.1%` full 4-LoRA transformation (`2.25×` Base motion)** with crackling violet arcs around both taped fists and razor-sharp Studio-Trigger sakuga readability ([Full 24 fps MP4](assets/real_minimax_h3_showcases/h3_mega_m3_kof_arcade_combo.mp4)).
 
