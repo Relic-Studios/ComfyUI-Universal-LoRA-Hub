@@ -207,3 +207,47 @@ def test_creator_control_proportional_spectral_budget_no_nanny_clamping():
     )
     norm_collide = compute_combined_spectral_norm(out_collide_pyth)
     assert abs(norm_collide - (2.0 ** 0.5) * s_single) < 1e-3
+
+
+def test_spectral_norm_gram_power_iter_matches_exact_svd():
+    torch.manual_seed(99)
+    # Multi-LoRA stack including rank-deficient and closely spaced singular values
+    factors = [
+        (torch.randn(8, 48), torch.randn(96, 8), 1.3),
+        (torch.randn(12, 48), torch.randn(96, 12), -0.7),
+        (torch.zeros(4, 48), torch.randn(96, 4), 1.0),  # zero / rank-deficient
+    ]
+    W_dense = sum(sc * (B @ A) for A, B, sc in factors)
+    exact = float(torch.linalg.svdvals(W_dense)[0].item())
+    fast = compute_combined_spectral_norm(factors)
+    assert abs(fast - exact) / max(1e-6, exact) < 2e-3
+
+
+def test_ties_cuda_and_cpu_parity():
+    torch.manual_seed(77)
+    A_base = torch.randn(8, 64) * 0.2
+    B_base = torch.randn(128, 8) * 0.2
+    items = []
+    for k, sign in enumerate((1.0, -1.0, 1.0)):
+        items.append(
+            LayerOpItem(
+                lora_index=k,
+                lora_name=f"l{k}",
+                role=LoRARole.STYLE,
+                comfy_weight_key="diffusion_model.blocks.0.attn.qkv.weight",
+                module_path="blocks.0.attn.qkv",
+                offset=None,
+                A=A_base + torch.randn_like(A_base) * 0.02,
+                B=sign * B_base + torch.randn_like(B_base) * 0.02,
+                user_strength=1.0,
+                alpha_scale=1.0,
+                effective_scale=1.0,
+            )
+        )
+    cpu_out = apply_ties_sign_election_chunked(items, magnitude_ratio=1.0, density=0.75, device="cpu")
+    assert len(cpu_out) == 3
+    if torch.cuda.is_available():
+        cuda_out = apply_ties_sign_election_chunked(items, magnitude_ratio=1.0, density=0.75, device="cuda")
+        for (a_c, b_c, _), (a_g, b_g, _) in zip(cpu_out, cuda_out):
+            assert torch.allclose(a_c, a_g.cpu(), atol=1e-4, rtol=1e-3)
+            assert torch.allclose(b_c, b_g.cpu(), atol=2e-3, rtol=2e-2)

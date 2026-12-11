@@ -165,3 +165,35 @@ def test_comfyui_nodes_schema_and_execution(tmp_path: pathlib.Path, h3_patcher: 
     flt_model, flt_report = flt.filter_chain(model=h3_patcher, preset="unleashed")
     assert flt_model is not None
     assert "UniversalLoRAFilter" in flt_report
+
+
+def test_stage2_lru_cache_hit_on_export_toggle_and_invalidation(tmp_path: pathlib.Path, h3_patcher: MockModelPatcher):
+    from lora_hub.orchestrator import clear_stage2_cache
+
+    clear_stage2_cache()
+    sd1 = make_synthetic_lora_sd(h3_patcher, seed=51)
+    sd2 = make_synthetic_lora_sd(h3_patcher, seed=52)
+    slots = [
+        LoRASlotInput("style1.safetensors", sd1, strength=1.2, slot_role=LoRARole.STYLE),
+        LoRASlotInput("style2.safetensors", sd2, strength=1.1, slot_role=LoRARole.STYLE),
+    ]
+    cfg = build_config("balanced")
+
+    # 1st run: cold Stage 2
+    res1 = orchestrate_lora_stack(h3_patcher, slots, config=cfg)
+    assert "[stage2=CACHED]" not in res1.summary
+
+    # 2nd run: user forgot to enable export_adapted_lora, toggles export ON -> instant Stage-2 cache HIT!
+    export_fp = tmp_path / "cached_export.safetensors"
+    res2 = orchestrate_lora_stack(h3_patcher, slots, config=cfg, export_path=export_fp)
+    assert "[stage2=CACHED]" in res2.summary
+    assert export_fp.is_file()
+    assert len(res2.processed_ops) == len(res1.processed_ops)
+
+    # 3rd run: changing a LoRA strength invalidates the Stage-2 cache cleanly
+    slots_changed = [
+        LoRASlotInput("style1.safetensors", sd1, strength=1.5, slot_role=LoRARole.STYLE),
+        LoRASlotInput("style2.safetensors", sd2, strength=1.1, slot_role=LoRARole.STYLE),
+    ]
+    res3 = orchestrate_lora_stack(h3_patcher, slots_changed, config=cfg)
+    assert "[stage2=CACHED]" not in res3.summary
