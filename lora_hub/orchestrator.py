@@ -216,8 +216,31 @@ def _apply_tier0_adapter_to_model(
     key_map: dict[str, Any],
     strength: float,
 ) -> Any:
-    """Load a Tier-0 Turbo/Distillation adapter (LoRA-only or full-weight/DWD/comfy_quant) into `model.patches`."""
+    """Load a Tier-0 Turbo/Distillation OR Control/Depth adapter into `model.patches`.
+
+    For standard LoRA / Control LoRA adapters (including BFL Flux Depth/Canny Control LoRAs with
+    `img_in.reshape_weight`, `_norm.scale`, `diff_b`, and `set_weight`), delegates the FULL unsplit
+    state dict straight to `comfy.sd.load_lora_for_models` so `comfy.lora_convert.convert_lora`
+    and channel-widening work 100% natively!
+    """
     sd = slot.state_dict
+    patched = model.clone()
+
+    # Fast native ComfyUI path for LoRA / Control LoRA adapters (keeps convert_lora_bfl_control / reshape_weight intact!)
+    has_comfy_quant = any(k.endswith(".comfy_quant") for k in sd)
+    has_dwd_keys = any("dwd_" in k.lower() for k in sd)
+    if (
+        not has_comfy_quant
+        and not has_dwd_keys
+        and _comfy_sd is not None
+        and hasattr(_comfy_sd, "load_lora_for_models")
+    ):
+        try:
+            patched, _ = _comfy_sd.load_lora_for_models(patched, None, sd, float(strength), 0.0)
+            return patched
+        except Exception as exc:
+            logging.debug("[UniversalLoRAHub] Native Tier-0 load_lora_for_models fallback for '%s': %s", slot.name, exc)
+
     lora_roots: set[str] = set()
     for k in sd:
         for sa, sb in LORA_SUFFIX_PAIRS:
@@ -233,8 +256,6 @@ def _apply_tier0_adapter_to_model(
             lora_sd[k] = v
         else:
             full_sd[k] = v
-
-    patched = model.clone()
 
     # Apply any full-weight / comfy_quant / Diffusers-mapped replacement tensors as "set" patches
     if full_sd:
@@ -556,9 +577,14 @@ def orchestrate_lora_stack(
         )
         warnings.extend(t0_warnings)
         for ki in keep_idxs:
-            t0_slot, _t0_insp = tier0_entries[ki]
-            # Tier 0 loads FIRST at locked 1.0 strength (unless unleashed with explicit custom strength)
-            t0_strength = float(t0_slot.strength) if config.preset == "unleashed" else 1.0
+            t0_slot, t0_insp = tier0_entries[ki]
+            # Control/Depth LoRAs honor the user's exact requested strength (e.g. 0.85 or 1.0);
+            # step-distillation Turbo adapters load at locked 1.0 (unless unleashed).
+            t0_strength = (
+                float(t0_slot.strength)
+                if (t0_insp.is_control_adapter or config.preset == "unleashed")
+                else 1.0
+            )
             working_model = _apply_tier0_adapter_to_model(working_model, t0_slot, key_map, strength=t0_strength)
 
     # If only Tier-0 adapter was provided, return cleanly right away

@@ -404,6 +404,18 @@ def split_and_strip_model_patches(
     tier0_adaln_lora_energy = 0.0
     tier0_adaln_lora_count = 0
     tier0_dwd_lora_count = 0
+    tier0_control_reshape_count = 0
+
+    def _patch_has_reshape_weight(p_item: Any) -> bool:
+        if not isinstance(p_item, (tuple, list)) or len(p_item) < 2:
+            return False
+        v = p_item[1]
+        pargs = None
+        if isinstance(v, (tuple, list)) and len(v) >= 2 and isinstance(v[0], str):
+            pargs = v[1]
+        elif hasattr(v, "weights"):
+            pargs = getattr(v, "weights", None)
+        return isinstance(pargs, (tuple, list)) and len(pargs) >= 6 and pargs[5] is not None
 
     # Track per-key how many concept patches appear so aligned layers stay grouped cleanly
     for comfy_key, patch_list in list(orig_patches.items()):
@@ -414,9 +426,16 @@ def split_and_strip_model_patches(
 
         for p_idx, p_item in enumerate(patch_list):
             kind, payload, offset = _materialize_patch_delta(p_item, base_weight=None)
-            is_tier0_item = (kind != "lora") or (preserve_distill_patches and is_dwd_key)
+            has_reshape = _patch_has_reshape_weight(p_item)
+            is_tier0_item = (
+                (kind != "lora")
+                or (preserve_distill_patches and is_dwd_key)
+                or (preserve_distill_patches and has_reshape)
+            )
             if is_tier0_item:
                 kept_for_key.append(p_item)
+                if has_reshape and p_idx == 0:
+                    tier0_control_reshape_count += 1
                 if kind == "lora" and is_dwd_key and payload is not None and p_idx == 0:
                     A_t, B_t, eff_s = payload
                     e_val = abs(float(eff_s)) * float(A_t.detach().float().norm().item()) * float(
@@ -471,7 +490,7 @@ def split_and_strip_model_patches(
         if preserve_distill_patches and idx == 0 and grp:
             if _group_looks_like_distill_lora(grp):
                 is_idx0_distill = True
-            elif tier0_dwd_lora_count > 0 or tier0_adaln_lora_count >= 2:
+            elif tier0_dwd_lora_count > 0 or tier0_adaln_lora_count >= 2 or tier0_control_reshape_count > 0:
                 is_idx0_distill = True
             elif tier0_adaln_lora_energy > 1e-6:
                 idx0_energy = sum(

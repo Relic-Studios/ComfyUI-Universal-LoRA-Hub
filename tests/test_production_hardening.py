@@ -555,3 +555,69 @@ def test_bfloat16_preservation_fused_qkv_export_and_gpu_routing_for_2lora_r16(
     assert sd[a_key].shape[1] == 32
     assert sd[b_key].dtype == torch.bfloat16
     assert torch.isfinite(sd[b_key]).all() and torch.isfinite(sd[a_key]).all()
+
+
+def test_depth_control_lora_auto_promotes_to_tier0_coexists_with_turbo_and_locks_in_filter(
+    h3_patcher: MockModelPatcher,
+):
+    """Regression test for v1.1.5: Depth/Canny Control LoRAs (BFL Flux Control LoRAs with `img_in` widening /
+    `reshape_weight` / `_norm.scale`) must:
+      1) Auto-promote to Tier 0 `[CONTROL/T0]` even if dropped into a regular Style slot.
+      2) Coexist cleanly alongside a Turbo/Distillation adapter at Tier 0 (never dropped by conflict guard!).
+      3) Stay locked untouched at Tier 0 in `UniversalLoRAFilter` with `LiveNullSpace > 0` so regular LoRAs
+         project out of the depth conditioning subspace instead of fighting the depth map.
+    """
+    from lora_hub.role_detector import resolve_tier0_conflicts
+
+    # 1) BFL Flux Depth Control LoRA structural signature dropped into a Style slot -> auto-promotes to Tier 0!
+    bfl_depth_sd = {
+        "img_in.lora_A.weight": torch.randn(16, 128),
+        "img_in.lora_B.weight": torch.randn(3072, 16),
+        "single_blocks.0.norm.key_norm.scale": torch.ones(128),
+        "double_blocks.0.img_attn.qkv.lora_A.weight": torch.randn(16, 3072),
+        "double_blocks.0.img_attn.qkv.lora_B.weight": torch.randn(9216, 16),
+    }
+    insp_ctrl = inspect_lora_role(bfl_depth_sd, name="flux1-depth-dev-lora.safetensors", slot_role=LoRARole.STYLE)
+    assert insp_ctrl.effective_role == LoRARole.DISTILL
+    assert insp_ctrl.is_control_adapter is True
+    assert insp_ctrl.auto_promoted_to_distill is True
+    assert insp_ctrl.badge == "[CONTROL/T0]"
+
+    # 2) Coexists cleanly alongside a Turbo/Distill adapter at Tier 0 (neither dropped!)
+    turbo_sd = {"dwd_head.weight": torch.randn(32, 32)}
+    insp_turbo = inspect_lora_role(turbo_sd, name="flux_hyper_4step.safetensors", slot_role=LoRARole.DISTILL)
+    assert insp_turbo.is_control_adapter is False
+    kept, warns = resolve_tier0_conflicts([
+        ("flux_hyper_4step.safetensors", insp_turbo, 1.0),
+        ("flux1-depth-dev-lora.safetensors", insp_ctrl, 0.85),
+    ])
+    assert kept == [0, 1]
+    assert warns == []
+
+    # 3) UniversalLoRAFilter detects `reshape_weight` Control LoRA at chain position 0, locks it at Tier 0,
+    #    extracts ONLY the regular LoRA at position 1, and computes LiveNullSpace against the Depth Control LoRA!
+    class _FakeReshapeLoRAAdapter:
+        name = "lora"
+
+        def __init__(self, B: torch.Tensor, A: torch.Tensor, alpha: float, reshape=None):
+            self.loaded_keys = set()
+            self.weights = (B, A, alpha, None, None, reshape)
+
+    torch.manual_seed(606)
+    m = h3_patcher.clone()
+    # Position 0: Depth Control LoRA (img_in with reshape_weight + attn/mlp)
+    m.patches.setdefault("diffusion_model.img_in.weight", []).append(
+        (1.0, _FakeReshapeLoRAAdapter(torch.randn(32, 4), torch.randn(4, 64), 4.0, reshape=torch.tensor([32, 64])), 1.0, None, None)
+    )
+    depth_attn_tuple = (1.0, _FakeReshapeLoRAAdapter(torch.randn(32, 4) * 0.2, torch.randn(4, 32) * 0.2, 4.0), 1.0, None, None)
+    m.patches.setdefault("diffusion_model.blocks.0.attn.out_proj.weight", []).append(depth_attn_tuple)
+
+    # Position 1: Regular Style LoRA on the same attn layer
+    style_attn_tuple = (1.0, _FakeReshapeLoRAAdapter(torch.randn(32, 4) * 0.2, torch.randn(4, 32) * 0.2, 4.0), 1.0, None, None)
+    m.patches.setdefault("diffusion_model.blocks.0.attn.out_proj.weight", []).append(style_attn_tuple)
+
+    cleaned, concept_groups, live_subspaces = split_and_strip_model_patches(m, preserve_distill_patches=True)
+    assert len(concept_groups) == 1
+    assert len(concept_groups[0]) == 1
+    assert cleaned.patches["diffusion_model.blocks.0.attn.out_proj.weight"][0] is depth_attn_tuple
+    assert "blocks.0.attn.out_proj" in live_subspaces
