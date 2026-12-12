@@ -72,6 +72,7 @@ class HubConfig:
     nullspace_rank: int = 16
     preserve_norm_after_projection: bool = True
     protect_trajectory_layers: bool = True
+    preserve_attention_motion: bool = False
     anisotropic_align: bool = True
     use_ridge_sidecar: bool = True
     sidecar_override: str = "auto"
@@ -101,6 +102,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "nullspace_rank": 16,
         "preserve_norm_after_projection": True,
         "protect_trajectory_layers": True,
+        "preserve_attention_motion": False,
         "anisotropic_align": True,
         "use_ridge_sidecar": True,
         "ties_enabled": True,
@@ -111,6 +113,28 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "dynamic_schedule": True,
         "trajectory_rejection": 0.45,
         "trajectory_deadzone": 0.25,
+        "channel_rms_clamp": 2.20,
+    },
+    "video_motion": {
+        # Video Motion-Preserving Anti-Corruption: preserves 100% of attention-layer camera/motion
+        # vectors (skips TIES, nullspace, mutual-ortho, anisotropic-align, and early-block attenuation
+        # on attention layers) while running FULL anti-corruption de-collision on MLP/FFN texture layers
+        # plus proportional spectral cap and Stage-4 deadzone velocity/RMS clamps across ALL layers.
+        "nullspace_lambda": 0.45,
+        "nullspace_rank": 16,
+        "preserve_norm_after_projection": True,
+        "protect_trajectory_layers": True,
+        "preserve_attention_motion": True,
+        "anisotropic_align": True,
+        "use_ridge_sidecar": True,
+        "ties_enabled": True,
+        "ties_density": 0.85,
+        "auto_strength": True,
+        "mutual_ortho_strength": 0.40,
+        "spectral_cap": 1.15,
+        "dynamic_schedule": True,
+        "trajectory_rejection": 0.45,
+        "trajectory_deadzone": 0.30,
         "channel_rms_clamp": 2.20,
     },
     "strict_safe": {

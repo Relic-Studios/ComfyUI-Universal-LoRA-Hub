@@ -85,6 +85,7 @@ def _stage2_config_signature(config: HubConfig) -> tuple[Any, ...]:
         round(float(config.mutual_ortho_strength), 6),
         round(float(config.spectral_cap), 6),
         bool(config.protect_trajectory_layers),
+        bool(config.preserve_attention_motion),
         bool(config.preserve_norm_after_projection),
         int(config.streaming_chunk_rows),
     )
@@ -543,6 +544,7 @@ def orchestrate_lora_stack(
                     insp.effective_role,
                     protect_trajectory=config.protect_trajectory_layers,
                     num_blocks=num_blocks,
+                    preserve_attention_motion=config.preserve_attention_motion,
                 )
                 if prof_mult <= 0.0:
                     muted_traj_layers += 1
@@ -668,7 +670,8 @@ def orchestrate_lora_stack(
         f"  De-Collision: TIES={pass2_counters.get('ties_applied', 0)}, "
         f"LiveNullSpace={live_distill_cnt}, RidgeSidecar={sidecar_path.name if sidecar_path else 'none'}, "
         f"AnisoAlign={pass2_counters.get('anisotropic_aligned', 0)}, "
-        f"SpecBudget={pass2_counters.get('spectral_capped', 0)}\n"
+        f"SpecBudget={pass2_counters.get('spectral_capped', 0)}, "
+        f"AttnMotionPreserved={pass2_counters.get('attn_motion_preserved', 0)}\n"
         f"  Runtime: dynamic_schedule={config.dynamic_schedule}, "
         f"traj_rej={config.trajectory_rejection:.2f}, rms_clamp={config.channel_rms_clamp:.2f}"
     )
@@ -799,6 +802,7 @@ def filter_model_patches(
                     role,
                     protect_trajectory=config.protect_trajectory_layers,
                     num_blocks=num_blocks,
+                    preserve_attention_motion=config.preserve_attention_motion,
                 )
                 if prof_mult <= 0.0:
                     muted_traj_layers += 1
@@ -880,6 +884,7 @@ def filter_model_patches(
         f"(LiveNullSpace={live_distill_cnt} layers, muted_traj={muted_traj_layers})\n"
         f"  Regions: unique={pass1_report.unique_layers}, coop={pass1_report.cooperative_layers}, "
         f"conflict={pass1_report.conflict_layers} | TIES={pass2_counters.get('ties_applied', 0)}"
+        f" | AttnMotionPreserved={pass2_counters.get('attn_motion_preserved', 0)}"
     )
     logging.info(summary)
 

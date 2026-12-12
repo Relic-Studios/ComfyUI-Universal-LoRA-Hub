@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-universal-lora-hub"
 description = "Standalone, architecture-agnostic, source-free ComfyUI Multi-LoRA Stack Orchestrator & Inline Chain Filter for Image and Video diffusion models (Krea 2, Kroma, Flux, SDXL, SD 3.5, Qwen-Image, Chroma, MiniMax H3, Wan 2.1/2.2, LTX-2)."
-version = "1.1.2"
+version = "1.1.3"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []

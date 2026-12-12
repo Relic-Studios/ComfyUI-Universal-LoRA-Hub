@@ -76,6 +76,7 @@ Installs temporary forward hooks per `APPLY_MODEL` call (compatible with both st
 | Preset | `nullspace_lambda` | `spectral_cap` | `mutual_ortho` | `traj_rej` (`dz`) | `rms_clamp` | Best For |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **`balanced`** *(default)* | `0.50` | `1.05` | `0.50` | `0.45` (`0.25`) | `2.20` | Everyday 2–6 LoRA stacks (image & video) — maximum LoRA punch + clean artifacts |
+| **`video_motion`** | `0.45` *(MLP only)* | `1.15` | `0.40` *(MLP only)* | `0.45` (`0.30`) | `2.20` | **Video camera/action/combat LoRAs** (MiniMax H3, Wan, LTX-2): preserves **100%** of spatio-temporal attention motion vectors untouched while running full anti-corruption filtering on MLP/texture layers + runtime clamps |
 | **`strict_safe`** | `0.70` | `0.90` | `0.70` | `0.65` (`0.15`) | `1.50` | Extreme 6–12+ LoRA stacks, delicate macro/skin, or unstable third-party LoRAs |
 | **`unleashed`** | `0.00` *(OFF)* | `0.00` *(OFF)* | `0.00` *(OFF)* | `0.00` *(OFF)* | `0.00` *(OFF)* | Extreme `2.0–4.0` stylized pushes with Tier-0 ordering + optional dynamic schedule |
 

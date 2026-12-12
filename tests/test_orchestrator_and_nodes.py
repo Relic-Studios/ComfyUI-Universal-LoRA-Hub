@@ -135,7 +135,7 @@ def test_comfyui_nodes_schema_and_execution(tmp_path: pathlib.Path, h3_patcher: 
     # Verify Creator Control unrestricted sliders (-4.0 to +4.0)
     assert hub_types["required"]["style_strength_1"][1]["min"] == -4.0
     assert hub_types["required"]["style_strength_1"][1]["max"] == 4.0
-    assert hub_types["required"]["preset"][0] == ["balanced", "strict_safe", "unleashed"]
+    assert hub_types["required"]["preset"][0] == ["balanced", "video_motion", "strict_safe", "unleashed"]
 
     # Save 2 temp safetensors LoRAs and pass absolute paths into UniversalLoRAHub node!
     l1 = tmp_path / "anime_style.safetensors"
@@ -197,3 +197,52 @@ def test_stage2_lru_cache_hit_on_export_toggle_and_invalidation(tmp_path: pathli
     ]
     res3 = orchestrate_lora_stack(h3_patcher, slots_changed, config=cfg)
     assert "[stage2=CACHED]" not in res3.summary
+
+
+def test_video_motion_preset_preserves_attention_vectors_while_filtering_mlp(h3_patcher: MockModelPatcher):
+    """Verify `video_motion` keeps 100% of attention-layer motion vectors intact while running
+    full anti-corruption de-collision (TIES / nullspace / aniso / ortho) on MLP/FFN layers!
+    """
+    from lora_hub.math_ops import is_attention_layer
+    from lora_hub.orchestrator import clear_stage2_cache
+
+    clear_stage2_cache()
+    torch.manual_seed(303)
+    sd_pos = make_synthetic_lora_sd(h3_patcher, rank=4, seed=301)
+    # Create an opposing-sign LoRA to force conflict (TIES) on BOTH attn and mlp layers!
+    sd_neg = {}
+    for k, v in sd_pos.items():
+        if k.endswith(".lora_B.weight"):
+            sd_neg[k] = -v.clone() + torch.randn_like(v) * 0.005
+        elif k.endswith(".lora_A.weight"):
+            sd_neg[k] = v.clone() + torch.randn_like(v) * 0.005
+        else:
+            sd_neg[k] = v.clone()
+
+    slots = [
+        LoRASlotInput("camera_motion.safetensors", sd_pos, strength=1.0, slot_role=LoRARole.MOTION),
+        LoRASlotInput("style_conflict.safetensors", sd_neg, strength=1.0, slot_role=LoRARole.STYLE),
+    ]
+    cfg = build_config("video_motion")
+    assert cfg.preserve_attention_motion is True
+
+    res = orchestrate_lora_stack(h3_patcher, slots, config=cfg)
+    assert res.pass2_counters["attn_motion_preserved"] >= 4
+    # MLP layers still ran TIES & anisotropic alignment, while attn layers were preserved!
+    assert res.pass2_counters["ties_applied"] >= 1
+    assert res.pass2_counters["anisotropic_aligned"] >= 1
+    assert res.pass2_counters["ties_applied"] < res.pass2_counters["layers_total"]
+    assert "AttnMotionPreserved=" in res.summary
+
+    # Verify attention ops kept exact original direction (cosine ~ 1.0 vs source A/B)
+    attn_ops_l0 = [
+        op for op in res.processed_ops if op.lora_index == 0 and is_attention_layer(op.comfy_weight_key)
+    ]
+    assert len(attn_ops_l0) >= 4
+    for op in attn_ops_l0:
+        orig_A = sd_pos[f"{op.root}{op.suf_a}"].float()
+        orig_B = sd_pos[f"{op.root}{op.suf_b}"].float()
+        cos_a = float(torch.nn.functional.cosine_similarity(op.A.float().reshape(1, -1), orig_A.reshape(1, -1)).item())
+        cos_b = float(torch.nn.functional.cosine_similarity(op.B.float().reshape(1, -1), orig_B.reshape(1, -1)).item())
+        assert cos_a > 0.999
+        assert cos_b > 0.999

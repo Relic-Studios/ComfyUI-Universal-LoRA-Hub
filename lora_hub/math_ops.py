@@ -114,11 +114,50 @@ class StreamingPass1Report:
     conflict_layers: int = 0
 
 
+_ATTENTION_LAYER_TOKENS = (
+    ".attn.",
+    ".self_attn.",
+    ".cross_attn.",
+    "attn1",
+    "attn2",
+    "qkv",
+    "to_q",
+    "to_k",
+    "to_v",
+    "to_out",
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "out_proj",
+)
+
+_MLP_LAYER_TOKENS = (
+    ".mlp.",
+    ".ff.",
+    "feed_forward",
+    "fc1",
+    "fc2",
+    ".w1.",
+    ".w2.",
+    ".w3.",
+)
+
+
+def is_attention_layer(comfy_weight_key: str) -> bool:
+    """True when `comfy_weight_key` targets a spatio-temporal attention projection (Q/K/V/O/proj)."""
+    low = comfy_weight_key.lower()
+    if any(tok in low for tok in _MLP_LAYER_TOKENS):
+        return False
+    return any(tok in low for tok in _ATTENTION_LAYER_TOKENS)
+
+
 def layer_multiplier_for_role(
     comfy_weight_key: str,
     role: LoRARole,
     protect_trajectory: bool,
     num_blocks: int = 0,
+    preserve_attention_motion: bool = False,
 ) -> float:
     """Return architecture-agnostic per-layer profile multiplier in [0, 1]."""
     low = comfy_weight_key.lower()
@@ -133,6 +172,15 @@ def layer_multiplier_for_role(
         return 1.0
 
     rel_depth = float(blk) / float(max(1, num_blocks - 1))
+    if preserve_attention_motion:
+        # Keep 100% of attention layers + early blocks (0..2) unmuted so camera/motion vectors stay intact;
+        # gently protect only the final pixel-decode MLP blocks (>= 94% depth).
+        if is_attention_layer(comfy_weight_key):
+            return 1.0
+        if rel_depth >= 0.94:
+            return 0.75
+        return 1.0
+
     if role == LoRARole.STYLE:
         # Gently protect very first ~4% layout blocks and final ~8% pixel/DWD head blocks
         if rel_depth <= 0.04:
@@ -990,6 +1038,7 @@ def execute_pass2_streaming_decollision(
         "ridge_sidecar_applied": 0,
         "anisotropic_aligned": 0,
         "spectral_capped": 0,
+        "attn_motion_preserved": 0,
     }
 
     for comfy_key, items in grouped_ops.items():
@@ -998,12 +1047,15 @@ def execute_pass2_streaming_decollision(
         counters["layers_total"] += 1
         stats = pass1_report.layer_stats[comfy_key]
         base_name = canonical_layer_name(comfy_key)
+        attn_protected = bool(config.preserve_attention_motion and is_attention_layer(comfy_key))
+        if attn_protected:
+            counters["attn_motion_preserved"] += 1
         layer_elems = int(items[0].B.shape[0]) * int(items[0].A.shape[1])
         work_device = torch.device("cuda") if (has_cuda and layer_elems >= 262_144) else torch.device("cpu")
 
         # Lookup or compute target weight anisotropic RMS profile ONCE per layer (cached by model_fingerprint!)
         precomputed_aniso = None
-        if config.anisotropic_align:
+        if config.anisotropic_align and not attn_protected:
             if aniso_cache is not None and comfy_key in aniso_cache:
                 precomputed_aniso = aniso_cache[comfy_key]
             else:
@@ -1019,7 +1071,7 @@ def execute_pass2_streaming_decollision(
         # Apply Pass-1 interference-aware auto_strength multiplier
         scaled_items: list[LayerOpItem] = []
         for it in items:
-            auto_m = pass1_report.auto_strength_multipliers.get(it.lora_index, 1.0)
+            auto_m = 1.0 if attn_protected else pass1_report.auto_strength_multipliers.get(it.lora_index, 1.0)
             scaled_items.append(
                 LayerOpItem(
                     lora_index=it.lora_index,
@@ -1044,8 +1096,9 @@ def execute_pass2_streaming_decollision(
                 )
             )
 
-        # Step 2.1: TIES Sign-Election on conflict layers (runs on CUDA `work_device` — ~600x faster on 33B models!)
-        if config.ties_enabled and stats.region == "conflict" and len(scaled_items) >= 2:
+        # Step 2.1: TIES Sign-Election on conflict layers (MLP/FFN only when `preserve_attention_motion=True`
+        # so opposing sliders never zero out QKV camera/motion vectors!)
+        if config.ties_enabled and not attn_protected and stats.region == "conflict" and len(scaled_items) >= 2:
             raw_factors = apply_ties_sign_election_chunked(
                 scaled_items,
                 magnitude_ratio=stats.magnitude_ratio,
@@ -1074,15 +1127,16 @@ def execute_pass2_streaming_decollision(
         # Lookup Layer 1A null-space vectors: prefer live model.patches Tier-0 SVD, else sidecar
         U_k: torch.Tensor | None = None
         V_k: torch.Tensor | None = None
-        if live_distill_subspaces is not None and base_name in live_distill_subspaces:
-            U_k, V_k = live_distill_subspaces[base_name]
-        elif bridge_sd is not None:
-            U_k = lookup_sidecar_tensor(bridge_sd, base_name, "U_k")
-            V_k = lookup_sidecar_tensor(bridge_sd, base_name, "V_k")
-        if U_k is not None:
-            U_k = U_k.to(device=work_device, dtype=torch.float32)
-        if V_k is not None:
-            V_k = V_k.to(device=work_device, dtype=torch.float32)
+        if not attn_protected:
+            if live_distill_subspaces is not None and base_name in live_distill_subspaces:
+                U_k, V_k = live_distill_subspaces[base_name]
+            elif bridge_sd is not None:
+                U_k = lookup_sidecar_tensor(bridge_sd, base_name, "U_k")
+                V_k = lookup_sidecar_tensor(bridge_sd, base_name, "V_k")
+            if U_k is not None:
+                U_k = U_k.to(device=work_device, dtype=torch.float32)
+            if V_k is not None:
+                V_k = V_k.to(device=work_device, dtype=torch.float32)
 
         # Step 2.2 & 2.3: Layer 1A Null-Space Projection + Layer 1B Ridge Sidecar / Source-Free Anisotropic Align
         aligned_factors: list[tuple[torch.Tensor, torch.Tensor, float, float, tuple[int, int, int] | None]] = []
@@ -1091,25 +1145,26 @@ def execute_pass2_streaming_decollision(
         layer_aniso_hit = False
 
         for it, (Af, Bf, sc) in zip(scaled_items, raw_factors):
-            if config.nullspace_lambda > 0.0 and (U_k is not None or V_k is not None):
-                Af, Bf = apply_nullspace_projection(
-                    Af, Bf, U_k, V_k, config.nullspace_lambda,
-                    offset=it.offset,
-                    preserve_norm=config.preserve_norm_after_projection,
-                )
-                layer_ns_hit = True
+            if not attn_protected:
+                if config.nullspace_lambda > 0.0 and (U_k is not None or V_k is not None):
+                    Af, Bf = apply_nullspace_projection(
+                        Af, Bf, U_k, V_k, config.nullspace_lambda,
+                        offset=it.offset,
+                        preserve_norm=config.preserve_norm_after_projection,
+                    )
+                    layer_ns_hit = True
 
-            sidecar_applied = False
-            if config.use_ridge_sidecar and bridge_sd is not None:
-                Af, Bf, sidecar_applied = apply_ridge_sidecar_transport(Af, Bf, base_name, bridge_sd, offset=it.offset)
-                if sidecar_applied:
-                    layer_ridge_hit = True
+                sidecar_applied = False
+                if config.use_ridge_sidecar and bridge_sd is not None:
+                    Af, Bf, sidecar_applied = apply_ridge_sidecar_transport(Af, Bf, base_name, bridge_sd, offset=it.offset)
+                    if sidecar_applied:
+                        layer_ridge_hit = True
 
-            if config.anisotropic_align and not sidecar_applied and precomputed_aniso is not None:
-                Af, Bf = apply_source_free_anisotropic_alignment(
-                    Af, Bf, None, offset=it.offset, precomputed_profiles=precomputed_aniso
-                )
-                layer_aniso_hit = True
+                if config.anisotropic_align and not sidecar_applied and precomputed_aniso is not None:
+                    Af, Bf = apply_source_free_anisotropic_alignment(
+                        Af, Bf, None, offset=it.offset, precomputed_profiles=precomputed_aniso
+                    )
+                    layer_aniso_hit = True
 
             aligned_factors.append((Af, Bf, sc, abs(it.user_strength), it.offset))
 
@@ -1120,8 +1175,9 @@ def execute_pass2_streaming_decollision(
         if layer_aniso_hit:
             counters["anisotropic_aligned"] += 1
 
-        # Step 2.4: Norm-Preserving Mutual Multi-LoRA Subspace Orthogonalization
-        if config.mutual_ortho_strength > 0.0 and len(aligned_factors) >= 2:
+        # Step 2.4: Norm-Preserving Mutual Multi-LoRA Subspace Orthogonalization (skipped on attn when
+        # `preserve_attention_motion=True` so stacked LoRAs never Gram-Schmidt-delete camera movement vectors!)
+        if config.mutual_ortho_strength > 0.0 and not attn_protected and len(aligned_factors) >= 2:
             ortho_out = apply_mutual_orthogonalization(
                 aligned_factors,
                 ortho_strength=config.mutual_ortho_strength,

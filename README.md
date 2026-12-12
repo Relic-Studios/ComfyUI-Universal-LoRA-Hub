@@ -106,7 +106,7 @@ git clone https://github.com/Relic-Studios/ComfyUI-Universal-LoRA-Hub.git
 
 Restart ComfyUI — find all 5 nodes under **`loaders/UniversalLoRAHub`** or import any workflow from [`example_workflows/`](example_workflows/).
 
-Run the full 42-test CPU & CUDA GPU verification suite:
+Run the full 48-test CPU & CUDA GPU verification suite:
 ```bash
 pytest -v
 ```

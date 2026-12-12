@@ -57,7 +57,7 @@ def register_lora_bridges_folder() -> str | None:
 _BRIDGES_DIR = register_lora_bridges_folder()
 
 _ROLE_CHOICES = ["auto", "motion", "style", "vfx", "mixed", "distill"]
-_PRESET_CHOICES = ["balanced", "strict_safe", "unleashed"]
+_PRESET_CHOICES = ["balanced", "video_motion", "strict_safe", "unleashed"]
 
 
 def _get_lora_choices() -> list[str]:
