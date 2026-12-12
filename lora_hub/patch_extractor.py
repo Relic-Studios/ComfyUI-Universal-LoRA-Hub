@@ -68,6 +68,24 @@ def safe_dequantize_weight(weight: Any, device: torch.device | str | None = None
         return None
 
 
+def make_lora_patch_value(
+    B_t: torch.Tensor,
+    A_t: torch.Tensor,
+    alpha: float,
+    mid: torch.Tensor | None = None,
+    dora_scale: torch.Tensor | None = None,
+    reshape: Any = None,
+) -> Any:
+    """Build a ComfyUI v0.3+/v0.46+ `LoRAAdapter` when available, falling back to legacy `('lora', ...)` tuple."""
+    weights = (B_t, A_t, alpha, mid, dora_scale, reshape)
+    try:
+        from comfy.weight_adapter import LoRAAdapter
+
+        return LoRAAdapter(set(), weights)
+    except Exception:
+        return ("lora", weights)
+
+
 @dataclass
 class ExtractedConceptPatch:
     """A single concept LoRA weight patch extracted from `model.patches`."""
@@ -80,6 +98,7 @@ class ExtractedConceptPatch:
     strength: float
     alpha_scale: float
     group_id: int  # patches added in the same Load LoRA call share a group_id
+    orig_item: Any = None  # exact original ComfyUI ModelPatcher patch tuple/WeightAdapter
 
 
 def _factorize_loha_or_lokr(
@@ -375,6 +394,9 @@ def split_and_strip_model_patches(
     # Full-weight ("set"/"diff") patches or patches on dwd_* keys are always Tier-0.
     kept_patches: dict[str, list[Any]] = {}
     extracted_by_index: dict[int, list[ExtractedConceptPatch]] = {}
+    tier0_adaln_lora_energy = 0.0
+    tier0_adaln_lora_count = 0
+    tier0_dwd_lora_count = 0
 
     # Track per-key how many concept patches appear so aligned layers stay grouped cleanly
     for comfy_key, patch_list in list(orig_patches.items()):
@@ -383,11 +405,22 @@ def split_and_strip_model_patches(
         concept_idx = 0
         kept_for_key: list[Any] = []
 
-        for p_item in patch_list:
+        for p_idx, p_item in enumerate(patch_list):
             kind, payload, offset = _materialize_patch_delta(p_item, base_weight=None)
             is_tier0_item = (kind != "lora") or (preserve_distill_patches and is_dwd_key)
             if is_tier0_item:
                 kept_for_key.append(p_item)
+                if kind == "lora" and is_dwd_key and payload is not None and p_idx == 0:
+                    A_t, B_t, eff_s = payload
+                    e_val = abs(float(eff_s)) * float(A_t.detach().float().norm().item()) * float(
+                        B_t.detach().float().norm().item()
+                    )
+                    if e_val > 1e-8:
+                        if "dwd_" in low_key:
+                            tier0_dwd_lora_count += 1
+                        if any(tok in low_key for tok in ("adaln", "time_embed")):
+                            tier0_adaln_lora_count += 1
+                        tier0_adaln_lora_energy += e_val
                 continue
 
             # It's a concept LoRA patch!
@@ -406,6 +439,7 @@ def split_and_strip_model_patches(
                     strength=strength_patch,
                     alpha_scale=alpha_scale,
                     group_id=concept_idx,
+                    orig_item=p_item,
                 )
             )
             concept_idx += 1
@@ -419,19 +453,40 @@ def split_and_strip_model_patches(
     if hasattr(cleaned, "patches_uuid"):
         cleaned.patches_uuid = uuid.uuid4()
 
-    # If the very first concept LoRA group is structurally a distillation LoRA (e.g. Wan Lightning / Flux Hyper
-    # loaded via stock Load LoRA with dominant adaln/time_embed energy), keep it in Tier 0!
+    # If the very first concept LoRA group is structurally a distillation LoRA (e.g. MiniMax-H3 Turbo v4
+    # with rank-16 adaln_proj and rank-64 attn/mlp, Wan Lightning, or Flux Hyper loaded via stock Load LoRA
+    # whose adaln/time_embed LoRA layers were already preserved into kept_patches above), keep its companion
+    # attn/mlp layers locked in Tier 0 too — preserving exact ComfyUI v0.46+ WeightAdapter objects untouched!
     concept_groups: list[list[ExtractedConceptPatch]] = []
     for idx in sorted(extracted_by_index.keys()):
         grp = extracted_by_index[idx]
-        if preserve_distill_patches and idx == 0 and _group_looks_like_distill_lora(grp):
-            # Restore this group to cleaned.patches so it remains locked Tier-0!
-            for ep in grp:
-                rank = int(ep.A.shape[0])
-                alpha = ep.alpha_scale * float(max(1, rank))
-                cleaned.patches.setdefault(ep.comfy_weight_key, []).append(
-                    (ep.strength, ("lora", (ep.B, ep.A, alpha, None, None, None)), 1.0, ep.offset, None)
+        is_idx0_distill = False
+        if preserve_distill_patches and idx == 0 and grp:
+            if _group_looks_like_distill_lora(grp):
+                is_idx0_distill = True
+            elif tier0_dwd_lora_count > 0 or tier0_adaln_lora_count >= 2:
+                is_idx0_distill = True
+            elif tier0_adaln_lora_energy > 1e-6:
+                idx0_energy = sum(
+                    abs(ep.strength * ep.alpha_scale)
+                    * float(ep.A.detach().float().norm().item())
+                    * float(ep.B.detach().float().norm().item())
+                    for ep in grp
                 )
+                if tier0_adaln_lora_energy / max(1e-8, tier0_adaln_lora_energy + idx0_energy) >= 0.05:
+                    is_idx0_distill = True
+        if is_idx0_distill:
+            # Restore the EXACT original ComfyUI patch objects (WeightAdapter / tuple) to cleaned.patches!
+            for ep in grp:
+                if ep.orig_item is not None:
+                    cleaned.patches.setdefault(ep.comfy_weight_key, []).append(ep.orig_item)
+                else:
+                    rank = int(ep.A.shape[0])
+                    alpha = ep.alpha_scale * float(max(1, rank))
+                    patch_val = make_lora_patch_value(ep.B, ep.A, alpha)
+                    cleaned.patches.setdefault(ep.comfy_weight_key, []).append(
+                        (ep.strength, patch_val, 1.0, ep.offset, None)
+                    )
             logging.info(
                 "[UniversalLoRAFilter] Detected Tier-0 distillation LoRA at chain position 0 (%d layers); locked as Tier 0.",
                 len(grp),

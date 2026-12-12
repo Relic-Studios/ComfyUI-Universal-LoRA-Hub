@@ -14,6 +14,7 @@ from __future__ import annotations
 import pathlib
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import torch
@@ -24,7 +25,7 @@ from lora_hub.ab_compare import build_ab_comparison, compute_branch_metrics
 from lora_hub.key_mapper import build_model_key_map, parse_lora_state_dict
 from lora_hub.nodes import UniversalLoRAABCompare, UniversalLoRAHub, UniversalLoRAStackBuilder
 from lora_hub.orchestrator import LoRASlotInput, filter_model_patches, orchestrate_lora_stack
-from lora_hub.patch_extractor import safe_dequantize_weight
+from lora_hub.patch_extractor import safe_dequantize_weight, split_and_strip_model_patches
 from lora_hub.presets import LoRARole, build_config
 from lora_hub.role_detector import inspect_lora_role
 from lora_hub.scheduler import LiveScheduleTracker
@@ -359,3 +360,102 @@ def test_real_on_disk_dwd_head_triggers_structural_distill_safety_net():
     insp = inspect_lora_role(sample_sd, name="accidentally_dropped_in_style.safetensors", slot_role=LoRARole.STYLE)
     assert insp.effective_role == LoRARole.DISTILL
     assert insp.auto_promoted_to_distill is True
+
+
+def test_filter_mixed_rank_tier0_distill_preserves_exact_weight_adapter_and_computes_live_nullspace(
+    h3_patcher: MockModelPatcher,
+):
+    """Regression test for v1.1.2 bugs:
+    1) Mixed-rank Tier-0 LoRA (e.g. MiniMax-H3 Turbo v4: rank-16 on adaln_proj, rank-64 on attn/mlp)
+       must still be detected and locked at Tier-0 (LiveNullSpace > 0) instead of missed by rank matching.
+    2) Restoring Tier-0 attn/mlp layers must preserve ComfyUI v0.46+'s exact `WeightAdapter` object
+       untouched (never reconstructing a legacy `('lora', ...)` tuple that triggers 'patch type not recognized lora').
+    """
+    class _FakeComfyV46LoRAAdapter:
+        name = "lora"
+
+        def __init__(self, B: torch.Tensor, A: torch.Tensor, alpha: float):
+            self.loaded_keys = set()
+            self.weights = (B, A, alpha, None, None, None)
+
+    torch.manual_seed(2026)
+    m = h3_patcher.clone()
+
+    # Chain position 0: Mixed-rank Turbo v4 distillation LoRA (rank 4 on adaln_proj, rank 8 on attn/mlp)
+    # wrapped in ComfyUI v0.46-style WeightAdapter objects!
+    t0_adapters: dict[str, Any] = {}
+    for blk in range(2):
+        # adaln_proj (rank 4)
+        k_ada = f"diffusion_model.blocks.{blk}.adaln_proj.linear.weight"
+        ad_ada = _FakeComfyV46LoRAAdapter(torch.randn(32, 4) * 0.2, torch.randn(4, 32) * 0.2, 4.0)
+        t0_adapters[k_ada] = (1.0, ad_ada, 1.0, None, None)
+        m.patches.setdefault(k_ada, []).append(t0_adapters[k_ada])
+
+        # attn + mlp (rank 8 — different rank from adaln_proj!)
+        for suf, out_d, in_d in (
+            ("attn.qkv_proj.weight", 96, 32),
+            ("attn.out_proj.weight", 32, 32),
+            ("mlp.fc1.weight", 64, 32),
+            ("mlp.fc2.weight", 32, 64),
+        ):
+            k_w = f"diffusion_model.blocks.{blk}.{suf}"
+            ad_w = _FakeComfyV46LoRAAdapter(torch.randn(out_d, 8) * 0.15, torch.randn(8, in_d) * 0.15, 8.0)
+            t0_adapters[k_w] = (1.0, ad_w, 1.0, None, None)
+            m.patches.setdefault(k_w, []).append(t0_adapters[k_w])
+
+    # Chain position 1: Concept Style LoRA (attn/mlp only)
+    for blk in range(2):
+        for suf, out_d, in_d in (
+            ("attn.qkv_proj.weight", 96, 32),
+            ("attn.out_proj.weight", 32, 32),
+            ("mlp.fc1.weight", 64, 32),
+            ("mlp.fc2.weight", 32, 64),
+        ):
+            k_w = f"diffusion_model.blocks.{blk}.{suf}"
+            ad_c = _FakeComfyV46LoRAAdapter(torch.randn(out_d, 4) * 0.1, torch.randn(4, in_d) * 0.1, 4.0)
+            m.patches.setdefault(k_w, []).append((0.9, ad_c, 1.0, None, None))
+
+    cleaned, concept_groups, live_subspaces = split_and_strip_model_patches(m, preserve_distill_patches=True)
+
+    # Only the concept LoRA (position 1) should be extracted; Turbo v4 (position 0) must stay locked at Tier-0!
+    assert len(concept_groups) == 1
+    assert len(concept_groups[0]) == 8
+
+    # Every single Tier-0 attn/mlp layer must retain the EXACT original WeightAdapter tuple object untouched!
+    for k_w, orig_tuple in t0_adapters.items():
+        assert k_w in cleaned.patches
+        assert len(cleaned.patches[k_w]) == 1
+        assert cleaned.patches[k_w][0] is orig_tuple
+        assert isinstance(cleaned.patches[k_w][0][1], _FakeComfyV46LoRAAdapter)
+
+    # LiveNullSpace must be computed across all 8 Tier-0 attn/mlp layers (NOT 0!)
+    assert len(live_subspaces) == 8
+
+
+def test_filter_does_not_false_positive_regular_style_lora_with_single_norm_out(
+    h3_patcher: MockModelPatcher,
+):
+    """A regular concept LoRA that touches 1 tiny `norm_out` key alongside attn/mlp must NOT be locked as Tier-0."""
+    torch.manual_seed(2027)
+    m = h3_patcher.clone()
+
+    # Single tiny norm_out patch
+    m.patches.setdefault("diffusion_model.final_layer.norm_out.weight", []).append(
+        (0.8, ("lora", (torch.randn(32, 2) * 0.01, torch.randn(2, 32) * 0.01, 2.0, None, None, None)), 1.0, None, None)
+    )
+    # Strong attn/mlp patches of a regular concept LoRA
+    for blk in range(2):
+        for suf, out_d, in_d in (
+            ("attn.qkv_proj.weight", 96, 32),
+            ("attn.out_proj.weight", 32, 32),
+            ("mlp.fc1.weight", 64, 32),
+            ("mlp.fc2.weight", 32, 64),
+        ):
+            k_w = f"diffusion_model.blocks.{blk}.{suf}"
+            m.patches.setdefault(k_w, []).append(
+                (0.8, ("lora", (torch.randn(out_d, 8) * 0.2, torch.randn(8, in_d) * 0.2, 8.0, None, None, None)), 1.0, None, None)
+            )
+
+    _cleaned, concept_groups, _live_subspaces = split_and_strip_model_patches(m, preserve_distill_patches=True)
+    assert len(concept_groups) == 1
+    assert len(concept_groups[0]) == 8

@@ -50,6 +50,7 @@ from .math_ops import (
 from .patch_extractor import (
     ExtractedConceptPatch,
     extract_live_distill_subspaces,
+    make_lora_patch_value,
     split_and_strip_model_patches,
 )
 from .presets import HubConfig, LoRARole, ROLE_BADGES
@@ -291,14 +292,12 @@ def _apply_tier0_adapter_to_model(
         for ent in entries:
             if not hasattr(patched, "add_patches"):
                 continue
+            patch_val = make_lora_patch_value(ent.B, ent.A, ent.alpha)
             if ent.offset is None:
-                patched.add_patches(
-                    {ent.comfy_weight_key: ("lora", (ent.B, ent.A, ent.alpha, None, None, None))},
-                    float(strength),
-                )
+                patched.add_patches({ent.comfy_weight_key: patch_val}, float(strength))
             else:
                 patched.patches.setdefault(ent.comfy_weight_key, []).append(
-                    (float(strength), ("lora", (ent.B, ent.A, ent.alpha, None, None, None)), 1.0, ent.offset, None)
+                    (float(strength), patch_val, 1.0, ent.offset, None)
                 )
 
     return patched
@@ -332,14 +331,12 @@ def _merge_ops_statically(model: Any, ops: list[LayerOpItem]) -> Any:
         alpha = abs(float(op.effective_scale)) * float(max(1, rank))
         A_t, B_t = _reshape_op_for_export(op.A, op.B * sign, op)
         if hasattr(patched, "add_patches"):
+            patch_val = make_lora_patch_value(B_t, A_t, alpha, dora_scale=op.dora_scale)
             if op.offset is None:
-                patched.add_patches(
-                    {op.comfy_weight_key: ("lora", (B_t, A_t, alpha, None, op.dora_scale, None))},
-                    1.0,
-                )
+                patched.add_patches({op.comfy_weight_key: patch_val}, 1.0)
             else:
                 patched.patches.setdefault(op.comfy_weight_key, []).append(
-                    (1.0, ("lora", (B_t, A_t, alpha, None, op.dora_scale, None)), 1.0, op.offset, None)
+                    (1.0, patch_val, 1.0, op.offset, None)
                 )
     return patched
 
