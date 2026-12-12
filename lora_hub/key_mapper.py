@@ -22,9 +22,11 @@ import torch
 
 try:
     import comfy.lora as _comfy_lora
+    import comfy.lora_convert as _comfy_lora_convert
     from comfy.utils import swap_scale_shift as _swap_scale_shift
 except Exception:  # pragma: no cover - allows standalone unit tests without ComfyUI installed
     _comfy_lora = None
+    _comfy_lora_convert = None
 
     def _swap_scale_shift(weight: torch.Tensor) -> torch.Tensor:
         shift, scale = weight.chunk(2, dim=0)
@@ -33,8 +35,12 @@ except Exception:  # pragma: no cover - allows standalone unit tests without Com
 
 LORA_SUFFIX_PAIRS: tuple[tuple[str, str], ...] = (
     (".lora_A.default.weight", ".lora_B.default.weight"),
+    (".lora_linear_layer.down.weight", ".lora_linear_layer.up.weight"),
     (".lora_down.weight", ".lora_up.weight"),
+    ("_lora.down.weight", "_lora.up.weight"),
+    (".lora.down.weight", ".lora.up.weight"),
     (".lora_A.weight", ".lora_B.weight"),
+    (".lora_down", ".lora_up"),
     (".lora_A", ".lora_B"),
 )
 
@@ -384,6 +390,13 @@ def parse_lora_state_dict(
     """
     entries: list[ParsedLoRAEntry] = []
     handled_roots: set[str] = set()
+
+    # Apply ComfyUI's native `convert_lora` (Flux Control, Wan Fun, USO, MOSS, Ideogram, etc.) before key resolution!
+    if _comfy_lora_convert is not None and hasattr(_comfy_lora_convert, "convert_lora"):
+        try:
+            lora_sd = _comfy_lora_convert.convert_lora(lora_sd)
+        except Exception as exc:
+            logging.debug("[UniversalLoRAHub] comfy.lora_convert.convert_lora skipped: %s", exc)
 
     # 1. Standard LoRA / LoCon / DoRA / Tucker pairs
     roots: dict[str, tuple[str, str]] = {}

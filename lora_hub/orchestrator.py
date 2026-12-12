@@ -45,11 +45,14 @@ from .math_ops import (
     StreamingPass1Report,
     execute_pass2_streaming_decollision,
     layer_multiplier_for_role,
+    resolve_compute_device,
     run_pass1_streaming_analysis,
+    safe_storage_dtype,
 )
 from .patch_extractor import (
     ExtractedConceptPatch,
     extract_live_distill_subspaces,
+    get_base_weight,
     make_lora_patch_value,
     split_and_strip_model_patches,
 )
@@ -346,39 +349,117 @@ def export_adapted_lora(
     ops: list[LayerOpItem],
     out_path: str | pathlib.Path,
     metadata: dict[str, str] | None = None,
+    model_patcher: Any = None,
 ) -> str:
     """Export adapted (de-collided, Ridge-aligned, orthogonalized) ops to a clean `.safetensors` LoRA.
 
-    Guarantees strictly positive `.alpha` (folding negative signs into `lora_B.weight`) and
-    restores Conv2d/Conv3d kernel shapes so exported files drop straight into ANY standard loader!
+    Guarantees:
+      - Canonical ComfyUI native keys (`diffusion_model.<module_path>`) so `weight_convert_fn` (e.g.,
+        `swap_scale_shift`) is NEVER double-applied on reload and mixed-prefix LoRAs merge cleanly!
+      - Fused-QKV / sliced-offset ops (`offset=(0, start, length)`) are embedded into the full fused
+        target dimension whenever `model_patcher` exposes the target shape (never overwriting Q/K/V!).
+      - Preserves native `bfloat16` (Ideogram 4.6 / Flux / Qwen-Image) and guarantees strictly finite
+        weights & strictly positive `.alpha` (folding negative signs into `lora_B.weight`)!
     """
     out_fp = pathlib.Path(out_path)
     out_fp.parent.mkdir(parents=True, exist_ok=True)
 
-    buckets: dict[tuple[str, tuple[int, int, int] | None], list[LayerOpItem]] = {}
+    # Group by canonical target weight key first so mixed prefixes & fused/split QKV merge cleanly
+    by_target: dict[str, list[LayerOpItem]] = {}
     for op in ops:
-        key_root = op.root if op.root else f"diffusion_model.{op.module_path}"
-        buckets.setdefault((key_root, op.offset), []).append(op)
+        tgt_key = op.comfy_weight_key or (f"diffusion_model.{op.module_path}.weight" if op.module_path else op.root)
+        by_target.setdefault(tgt_key, []).append(op)
 
-    has_cuda = torch.cuda.is_available()
+    # Build final export buckets: `(export_root, bucket_ops, pad_full_out_dim_or_None)`
+    final_buckets: list[tuple[str, list[LayerOpItem], int | None]] = []
+    for tgt_key, t_ops in by_target.items():
+        canon_root = f"diffusion_model.{t_ops[0].module_path}" if t_ops[0].module_path else (t_ops[0].root or tgt_key)
+        has_offsets = any(o.offset is not None for o in t_ops)
+        if not has_offsets:
+            final_buckets.append((canon_root, t_ops, None))
+            continue
+
+        # Offset-sliced ops (e.g., split to_q/to_k/to_v -> fused qkv, or UniversalLoRAFilter exports):
+        # Embed into full fused ComfyUI native tensor if dim==0 and base weight out_dim is known!
+        all_dim0 = all(o.offset is None or o.offset[0] == 0 for o in t_ops)
+        base_w = get_base_weight(model_patcher, tgt_key) if model_patcher is not None else None
+        full_out_dim = int(base_w.shape[0]) if (base_w is not None and base_w.ndim >= 2) else None
+        if all_dim0 and full_out_dim is not None:
+            valid_fit = all(
+                (o.offset is None and int(o.B.shape[0]) == full_out_dim)
+                or (o.offset is not None and o.offset[1] + o.offset[2] <= full_out_dim and int(o.B.shape[0]) == o.offset[2])
+                for o in t_ops
+            )
+            if valid_fit:
+                final_buckets.append((canon_root, t_ops, full_out_dim))
+                continue
+
+        # Fallback when full base weight isn't provided: group by `(root, offset)` without colliding roots
+        sub_map: dict[tuple[str, tuple[int, int, int] | None], list[LayerOpItem]] = {}
+        for o in t_ops:
+            r_key = o.root if (o.root and o.root != canon_root) else canon_root
+            sub_map.setdefault((r_key, o.offset), []).append(o)
+        seen_roots: set[str] = set()
+        for (r_key, off), b_ops in sub_map.items():
+            if r_key in seen_roots:
+                # Never silently overwrite an existing Q/K/V slice on the same key!
+                logging.warning("[UniversalLoRAHub] Skipping colliding offset export key %s (offset=%s).", r_key, off)
+                continue
+            seen_roots.add(r_key)
+            final_buckets.append((r_key, b_ops, None))
+
     export_sd: dict[str, torch.Tensor] = {}
-    for (key_root, _off), bucket in buckets.items():
+    for key_root, bucket, pad_out_dim in final_buckets:
         ref_op = bucket[0]
-        if len(bucket) == 1:
+        pref_dtype = (
+            torch.bfloat16
+            if any(o.B.dtype == torch.bfloat16 or o.A.dtype == torch.bfloat16 for o in bucket)
+            else torch.float16
+        )
+
+        if len(bucket) == 1 and pad_out_dim is None:
             op = bucket[0]
             rank = int(op.A.shape[0])
             sign = -1.0 if op.effective_scale < 0.0 else 1.0
-            A_cpu = op.A.detach().to(device="cpu", dtype=torch.float16).contiguous()
-            B_cpu = (op.B.detach().float() * sign).to(device="cpu", dtype=torch.float16).contiguous()
+            A_f = op.A.detach().float()
+            B_f = op.B.detach().float() * sign
+            if not (torch.isfinite(A_f).all() and torch.isfinite(B_f).all()):
+                logging.warning("[UniversalLoRAHub] Skipping non-finite layer during export: %s", key_root)
+                continue
+            out_dt = safe_storage_dtype(pref_dtype, A_f, B_f)
+            A_cpu = A_f.to(device="cpu", dtype=out_dt).contiguous()
+            B_cpu = B_f.to(device="cpu", dtype=out_dt).contiguous()
             A_cpu, B_cpu = _reshape_op_for_export(A_cpu, B_cpu, op)
             export_sd[f"{key_root}.lora_A.weight"] = A_cpu.contiguous()
             export_sd[f"{key_root}.lora_B.weight"] = B_cpu.contiguous()
             export_sd[f"{key_root}.alpha"] = torch.tensor(float(abs(op.effective_scale) * max(1, rank)), dtype=torch.float32)
+            if isinstance(op.dora_scale, torch.Tensor) and torch.isfinite(op.dora_scale).all():
+                export_sd[f"{key_root}.dora_scale"] = op.dora_scale.detach().to(device="cpu").contiguous()
         else:
-            est_elems = sum(int(o.B.numel()) for o in bucket)
-            work_dev = torch.device("cuda") if (has_cuda and est_elems >= 131_072) else torch.device("cpu")
-            Bs = [o.B.detach().to(device=work_dev).float() * float(o.effective_scale) for o in bucket]
-            As = [o.A.detach().to(device=work_dev).float() for o in bucket]
+            est_elems = sum(int(o.B.numel()) + int(o.A.numel()) for o in bucket)
+            work_dev = resolve_compute_device(est_elems, min_elems_for_gpu=16_384)
+            in_dim_ref = int(ref_op.A.shape[1])
+            Bs: list[torch.Tensor] = []
+            As: list[torch.Tensor] = []
+            for o in bucket:
+                if int(o.A.shape[1]) != in_dim_ref:
+                    continue
+                Af = o.A.detach().to(device=work_dev).float()
+                Bf = o.B.detach().to(device=work_dev).float() * float(o.effective_scale)
+                if not (torch.isfinite(Af).all() and torch.isfinite(Bf).all()):
+                    continue
+                if pad_out_dim is not None and o.offset is not None and o.offset[0] == 0:
+                    full_B = torch.zeros((pad_out_dim, Bf.shape[1]), device=work_dev, dtype=torch.float32)
+                    full_B.narrow(0, o.offset[1], o.offset[2]).copy_(Bf)
+                    Bf = full_B
+                elif pad_out_dim is None and int(Bf.shape[0]) != int(ref_op.B.shape[0]):
+                    continue
+                Bs.append(Bf)
+                As.append(Af)
+
+            if not Bs:
+                continue
+
             B_cat = torch.cat(Bs, dim=1)
             A_cat = torch.cat(As, dim=0)
             Qb, Rb = torch.linalg.qr(B_cat, mode="reduced")
@@ -389,8 +470,13 @@ def export_adapted_lora(
             sq = s_c[:max_r].clamp(min=0.0).sqrt()
             B_out = (Qb @ u_c[:, :max_r]) * sq.unsqueeze(0)
             A_out = sq.unsqueeze(1) * (vh_c[:max_r, :] @ Qa.T)
-            A_cpu = A_out.to(dtype=torch.float16).cpu().contiguous()
-            B_cpu = B_out.to(dtype=torch.float16).cpu().contiguous()
+            if not (torch.isfinite(A_out).all() and torch.isfinite(B_out).all()):
+                logging.warning("[UniversalLoRAHub] Skipping non-finite merged layer during export: %s", key_root)
+                del Bs, As, B_cat, A_cat, Qb, Rb, Qa, Ra, u_c, s_c, vh_c, sq, B_out, A_out
+                continue
+            out_dt = safe_storage_dtype(pref_dtype, A_out, B_out)
+            A_cpu = A_out.to(dtype=out_dt).cpu().contiguous()
+            B_cpu = B_out.to(dtype=out_dt).cpu().contiguous()
             del Bs, As, B_cat, A_cat, Qb, Rb, Qa, Ra, u_c, s_c, vh_c, sq, B_out, A_out
             A_cpu, B_cpu = _reshape_op_for_export(A_cpu, B_cpu, ref_op)
             export_sd[f"{key_root}.lora_A.weight"] = A_cpu.contiguous()
@@ -539,6 +625,24 @@ def orchestrate_lora_stack(
             for ent in parsed:
                 if ent.A.ndim != 2 or ent.B.ndim != 2:
                     continue
+                # Validate 2D linear shape compatibility against target weight when available (never corrupt mismatched layers!)
+                if ent.conv_ndim == 2:
+                    base_w = get_base_weight(working_model, ent.comfy_weight_key)
+                    if base_w is not None and base_w.ndim == 2:
+                        exp_in = int(base_w.shape[1])
+                        exp_out = int(ent.offset[2]) if (ent.offset is not None and ent.offset[0] == 0) else int(base_w.shape[0])
+                        if int(ent.A.shape[1]) != exp_in or int(ent.B.shape[0]) != exp_out:
+                            logging.warning(
+                                "[UniversalLoRAHub] Skipping shape-mismatched LoRA layer %s in '%s': "
+                                "got B=%s A=%s vs target (%d, %d).",
+                                ent.comfy_weight_key,
+                                slot.name,
+                                tuple(ent.B.shape),
+                                tuple(ent.A.shape),
+                                exp_out,
+                                exp_in,
+                            )
+                            continue
                 prof_mult = layer_multiplier_for_role(
                     ent.comfy_weight_key,
                     insp.effective_role,
@@ -596,8 +700,8 @@ def orchestrate_lora_stack(
             needed_live_keys = set(grouped_ops.keys())
 
         if needed_live_keys:
-            sample_elems = next((int(v[0].B.shape[0]) * int(v[0].A.shape[1]) for v in grouped_ops.values() if v), 0)
-            svd_dev = "cuda" if (torch.cuda.is_available() and sample_elems >= 262_144) else "cpu"
+            max_elems = max((int(v[0].B.shape[0]) * int(v[0].A.shape[1]) for v in grouped_ops.values() if v), default=0)
+            svd_dev = resolve_compute_device(max_elems, min_elems_for_gpu=16_384)
             live_distill_subspaces = extract_live_distill_subspaces(
                 working_model,
                 target_keys=needed_live_keys,
@@ -643,6 +747,7 @@ def orchestrate_lora_stack(
                 "preset": config.preset,
                 "sources": ", ".join(f"{s.name}:{insp.badge}@{s.strength:.2f}" for _, s, insp in concept_entries),
             },
+            model_patcher=working_model,
         )
 
     # ------------------------------------------------------------------
@@ -864,6 +969,7 @@ def filter_model_patches(
             processed_ops,
             out_path=export_path,
             metadata={"architecture": arch, "model_fingerprint": fingerprint, "mode": "inline_filter"},
+            model_patcher=cleaned_model,
         )
 
     needs_live_hooks = (

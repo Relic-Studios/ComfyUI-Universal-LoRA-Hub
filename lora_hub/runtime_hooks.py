@@ -19,7 +19,7 @@ from typing import Any
 
 import torch
 
-from .math_ops import LayerOpItem
+from .math_ops import LayerOpItem, safe_storage_dtype
 from .presets import HubConfig, LoRARole, proportional_guard_scale
 from .scheduler import LiveScheduleTracker
 
@@ -142,39 +142,41 @@ def _stabilize_delta_fused(
         return delta
 
     orig_dtype = delta.dtype
-    yf = y_target.detach()
-    df = delta
-
-    if df.device.type == "cpu" and orig_dtype in (torch.float16, torch.bfloat16):
-        df = df.float()
-        yf = yf.float()
+    # Always compute squared norms & dot products in float32 BEFORE multiplying so activation outliers
+    # (> 256 in fp16, common in single-stream DiTs like Ideogram 4.6 / Flux / Qwen-Image) NEVER overflow
+    # fp16 (`256^2 > 65504 -> Inf / Inf = NaN -> solid black output`)!
+    df_f = delta.float()
+    yf_f = y_target.detach().float()
 
     if do_rej:
-        dot = (df * yf).sum(dim=-1, keepdim=True, dtype=torch.float32)
-        y_sq = (yf * yf).sum(dim=-1, keepdim=True, dtype=torch.float32).clamp(min=1e-6)
-        proj_ratio = dot / y_sq
+        dot = (df_f * yf_f).sum(dim=-1, keepdim=True)
+        y_sq = (yf_f * yf_f).sum(dim=-1, keepdim=True).clamp(min=1e-6)
+        proj_ratio = (dot / y_sq).clamp(-1e4, 1e4)
         dz = max(0.0, float(trajectory_deadzone)) * max(1.0, float(intensity_scale))
         if dz > 1e-6:
             # Deadzone overshoot-only rejection: zero attenuation for normal shifts, surgical kill on explosions!
             excess = torch.sign(proj_ratio) * (proj_ratio.abs() - dz).clamp(min=0.0)
-            coeff = (rej * excess).to(dtype=df.dtype)
+            coeff = rej * excess
         else:
-            coeff = (rej * proj_ratio).to(dtype=df.dtype)
-        df = df.addcmul(yf, coeff, value=-1.0)
+            coeff = rej * proj_ratio
+        df_f = df_f.addcmul(yf_f, coeff, value=-1.0)
 
     if do_clamp:
         if precomputed_rms_y is not None:
-            rms_y = precomputed_rms_y
+            rms_y = precomputed_rms_y.float()
         else:
-            reduce_dims = tuple(range(yf.ndim - 1)) if yf.ndim > 1 else ()
+            reduce_dims = tuple(range(yf_f.ndim - 1)) if yf_f.ndim > 1 else ()
             if reduce_dims:
-                rms_y = yf.square().mean(dim=reduce_dims, keepdim=True, dtype=torch.float32).sqrt().clamp(min=1e-5)
+                rms_y = yf_f.square().mean(dim=reduce_dims, keepdim=True).sqrt().clamp(min=1e-5)
             else:
-                rms_y = yf.float().abs().clamp(min=1e-5)
-        eff_limit = (float(base_clamp_ratio) * max(1.0, float(intensity_scale)) * rms_y).clamp(min=1e-6).to(dtype=df.dtype)
-        df = _soft_knee_clamp(df, eff_limit)
+                rms_y = yf_f.abs().clamp(min=1e-5)
+        eff_limit = (float(base_clamp_ratio) * max(1.0, float(intensity_scale)) * rms_y).clamp(min=1e-6, max=1e4)
+        df_f = _soft_knee_clamp(df_f, eff_limit)
 
-    return df if df.dtype == orig_dtype else df.to(dtype=orig_dtype)
+    if orig_dtype == torch.float16:
+        df_f = df_f.clamp(-65000.0, 65000.0)
+    df_f = torch.nan_to_num(df_f, nan=0.0, posinf=0.0, neginf=0.0)
+    return df_f if orig_dtype == torch.float32 else df_f.to(dtype=orig_dtype)
 
 
 @dataclass
@@ -254,19 +256,23 @@ def _compile_module_ops(op_list: list[LayerOpItem]) -> _CompiledModuleOps:
             by_role.setdefault(o.role, []).append(o)
 
         A_parts: list[torch.Tensor] = []
-        B_parts: list[torch.Tensor] = []
+        B_parts_f: list[torch.Tensor] = []
         role_slices: list[tuple[int, int, LoRARole]] = []
+        pref_dtype = torch.bfloat16 if any(o.B.dtype == torch.bfloat16 or o.A.dtype == torch.bfloat16 for o in bucket) else torch.float16
         cursor = 0
         for role, r_ops in by_role.items():
             r_start = cursor
             for o in r_ops:
-                A_parts.append(o.A)
-                B_parts.append((o.B.float() * float(o.effective_scale)).to(dtype=o.B.dtype))
+                A_parts.append(o.A.float())
+                B_parts_f.append(o.B.float() * float(o.effective_scale))
                 cursor += int(o.A.shape[0])
             role_slices.append((r_start, cursor, role))
 
-        A_all = torch.cat(A_parts, dim=0).contiguous()
-        B_all = torch.cat(B_parts, dim=1).contiguous()
+        A_cat_f = torch.cat(A_parts, dim=0)
+        B_cat_f = torch.cat(B_parts_f, dim=1)
+        bundle_dtype = safe_storage_dtype(pref_dtype, A_cat_f, B_cat_f)
+        A_all = A_cat_f.to(dtype=bundle_dtype).contiguous()
+        B_all = B_cat_f.to(dtype=bundle_dtype).contiguous()
         total_bytes += A_all.numel() * A_all.element_size() + B_all.numel() * B_all.element_size()
         bundles.append(_FusedLinearBundle(offset=off, A_all=A_all, B_all=B_all, role_slices=role_slices))
 

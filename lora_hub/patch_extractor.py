@@ -42,17 +42,24 @@ def safe_dequantize_weight(weight: Any, device: torch.device | str | None = None
         return None
     dev = torch.device(device) if device is not None else None
     try:
-        if getattr(weight, "is_meta", False):
+        if getattr(weight, "is_meta", False) or hasattr(weight, "tensor_type"):
             return None
-        if hasattr(weight, "dequantize") and callable(weight.dequantize):
+        is_custom_quant = (
+            hasattr(weight, "dequantize")
+            and callable(weight.dequantize)
+            and (type(weight) is not torch.Tensor or getattr(weight, "is_quantized", False))
+        )
+        if is_custom_quant:
             w_src = weight
-            if dev is not None and dev.type == "cuda":
+            if dev is not None and dev.type != "cpu":
                 try:
                     w_src = weight.to(device=dev)
                 except Exception:
                     w_src = weight
             w = w_src.dequantize()
         elif isinstance(weight, torch.Tensor):
+            if not weight.is_floating_point():
+                return None
             w = weight.detach()
             if dev is not None and w.device != dev:
                 w = w.to(device=dev)
@@ -496,8 +503,17 @@ def split_and_strip_model_patches(
 
     # Extract live distillation null-space SVD from whatever Tier-0 patches remain on `cleaned`!
     target_keys = {ep.comfy_weight_key for grp in concept_groups for ep in grp}
-    sample_elems = next((int(ep.B.shape[0]) * int(ep.A.shape[1]) for grp in concept_groups for ep in grp), 0)
-    svd_dev = "cuda" if (torch.cuda.is_available() and sample_elems >= 262_144) else "cpu"
+    max_elems = max((int(ep.B.shape[0]) * int(ep.A.shape[1]) for grp in concept_groups for ep in grp), default=0)
+    svd_dev = "cuda" if (torch.cuda.is_available() and max_elems >= 16_384) else "cpu"
+    try:
+        import comfy.model_management as _mm
+
+        if max_elems >= 16_384 and hasattr(_mm, "get_torch_device"):
+            d_mm = _mm.get_torch_device()
+            if isinstance(d_mm, torch.device) and d_mm.type != "cpu":
+                svd_dev = d_mm
+    except Exception:
+        pass
     live_subspaces = extract_live_distill_subspaces(cleaned, target_keys=target_keys, device=svd_dev)
     return cleaned, concept_groups, live_subspaces
 

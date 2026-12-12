@@ -459,3 +459,99 @@ def test_filter_does_not_false_positive_regular_style_lora_with_single_norm_out(
     _cleaned, concept_groups, _live_subspaces = split_and_strip_model_patches(m, preserve_distill_patches=True)
     assert len(concept_groups) == 1
     assert len(concept_groups[0]) == 8
+
+
+def test_fp16_outlier_activation_never_produces_nan_black_output():
+    """Regression test for v1.1.4: activation outliers (>256 in fp16, common in Ideogram 4.6 / Flux / Qwen-Image)
+    must NEVER overflow `yf * yf` in fp16 to `Inf / Inf = NaN` (solid black image)!
+    """
+    from lora_hub.runtime_hooks import _stabilize_delta_fused
+
+    dev = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+    torch.manual_seed(404)
+    y = torch.randn(1, 32, 256, device=dev, dtype=torch.float16)
+    y[0, 0, 0] = 1000.0  # 1000^2 = 1e6 > fp16 max 65504!
+    d = torch.randn(1, 32, 256, device=dev, dtype=torch.float16) * 0.5
+    d[0, 0, 0] = 100.0
+    out = _stabilize_delta_fused(d, y, rejection_strength=0.45, base_clamp_ratio=2.20, intensity_scale=1.0, trajectory_deadzone=0.25)
+    assert torch.isfinite(out).all()
+
+
+def test_quantized_convrot_raw_int8_and_nan_weights_safe_in_anisotropic_profiles():
+    """Regression test for v1.1.4: ConvRot quantized weights (Ideogram 4.6 int8_convrot), raw packed int8/GGUF
+    tensors, and weights with non-finite entries must NEVER poison LoRA factors with NaN!
+    """
+    from lora_hub.math_ops import compute_weight_anisotropic_profiles
+
+    # 1) ConvRot QuantizedTensor layout -> must skip cleanly
+    class _FakeConvRotTensor:
+        is_meta = False
+        _layout_type = "TensorCoreConvRotW4A4Layout"
+
+        def dequantize(self):
+            return torch.randn(64, 64)
+
+    assert compute_weight_anisotropic_profiles(_FakeConvRotTensor()) is None
+
+    # 2) Raw packed int8/uint8 (GGUF / raw quantized without .dequantize()) -> must skip cleanly
+    raw_int8 = torch.randint(-128, 127, (64, 64), dtype=torch.int8)
+    assert compute_weight_anisotropic_profiles(raw_int8) is None
+
+    # 3) Floating tensor with a single NaN -> must return None, never poison Bf with NaN!
+    bad_w = torch.randn(64, 64, dtype=torch.float32)
+    bad_w[3, 7] = float("nan")
+    assert compute_weight_anisotropic_profiles(bad_w) is None
+
+
+def test_bfloat16_preservation_fused_qkv_export_and_gpu_routing_for_2lora_r16(
+    tmp_path: pathlib.Path,
+    h3_patcher: MockModelPatcher,
+):
+    """Regression test for v1.1.4:
+    1) 2-LoRA r16 3072x3072 stack routes to GPU (`resolve_compute_device`), NOT CPU fallback.
+    2) Native bfloat16 LoRAs preserve bfloat16 without fp16 overflow/underflow.
+    3) Exported fused-QKV (`offset=(0, start, length)`) slices embed cleanly into full fused
+       `diffusion_model.<module_path>` without overwriting Q/K/V or double-applying `convert_fn`.
+    """
+    from lora_hub.math_ops import LayerOpItem, resolve_compute_device
+    from lora_hub.orchestrator import export_adapted_lora
+
+    # 1) Verify r16 3072x3072 (98,304 elems) selects GPU when CUDA is available
+    dev = resolve_compute_device(16 * 3072 + 3072 * 16, min_elems_for_gpu=16_384)
+    if torch.cuda.is_available():
+        assert dev.type != "cpu"
+
+    # 2) Verify fused QKV split slices export into ONE full (96, r) tensor matching blocks.0.attn.qkv_proj (96x32)
+    #    and preserve bfloat16 dtype!
+    torch.manual_seed(505)
+    ops = []
+    for qkv_idx, name in enumerate(("to_q", "to_k", "to_v")):
+        A = (torch.randn(4, 32, dtype=torch.bfloat16) * 0.1)
+        B = (torch.randn(32, 4, dtype=torch.bfloat16) * 0.1)
+        ops.append(
+            LayerOpItem(
+                lora_index=0,
+                lora_name="ideogram_bf16_lora.safetensors",
+                role=LoRARole.STYLE,
+                comfy_weight_key="diffusion_model.blocks.0.attn.qkv_proj.weight",
+                module_path="blocks.0.attn.qkv_proj",
+                offset=(0, qkv_idx * 32, 32),
+                A=A,
+                B=B,
+                user_strength=1.0,
+                alpha_scale=1.0,
+                effective_scale=1.0,
+                root=f"diffusion_model.blocks.0.attn.qkv_proj",
+                rank=4,
+            )
+        )
+    exp_fp = tmp_path / "fused_qkv_bf16.safetensors"
+    export_adapted_lora(ops, exp_fp, model_patcher=h3_patcher)
+    sd = load_file(str(exp_fp))
+    b_key = "diffusion_model.blocks.0.attn.qkv_proj.lora_B.weight"
+    a_key = "diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight"
+    assert b_key in sd and a_key in sd
+    assert sd[b_key].shape[0] == 96  # Full fused 3*32 output dim (NOT overwritten to 32!)
+    assert sd[a_key].shape[1] == 32
+    assert sd[b_key].dtype == torch.bfloat16
+    assert torch.isfinite(sd[b_key]).all() and torch.isfinite(sd[a_key]).all()

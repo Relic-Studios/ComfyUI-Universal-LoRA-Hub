@@ -26,16 +26,59 @@ Implements:
 from __future__ import annotations
 
 import gc
+import logging
 import math
 from dataclasses import dataclass, field
 from typing import Any
 
 import torch
 
+try:
+    import comfy.model_management as _comfy_mm
+except Exception:  # pragma: no cover
+    _comfy_mm = None
+
 from .key_mapper import canonical_layer_name, extract_block_index
 from .patch_extractor import get_base_weight, safe_dequantize_weight
 from .presets import HubConfig, LoRARole, proportional_guard_scale
 from .sidecar import lookup_sidecar_tensor
+
+
+def resolve_compute_device(elems: int = 1_000_000, min_elems_for_gpu: int = 16_384) -> torch.device:
+    """Resolve ComfyUI's active GPU compute device (CUDA / ROCm / XPU / MPS) for Stage-2 alignment & export.
+
+    Uses `comfy.model_management.get_torch_device()` when running inside ComfyUI (respecting non-default
+    GPU indices and accelerator backends), falling back to `cuda` when available. Only keeps tiny
+    < 128x128 layers (`elems < min_elems_for_gpu`) on CPU where kernel launch overhead exceeds compute.
+    """
+    if elems < min_elems_for_gpu:
+        return torch.device("cpu")
+    if _comfy_mm is not None and hasattr(_comfy_mm, "get_torch_device"):
+        try:
+            dev = _comfy_mm.get_torch_device()
+            if isinstance(dev, torch.device) and dev.type != "cpu":
+                return dev
+        except Exception:
+            pass
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def safe_storage_dtype(orig_dtype: torch.dtype, *tensors: torch.Tensor) -> torch.dtype:
+    """Choose safe low-precision storage dtype (`bfloat16` or `float16`) that NEVER overflows to Inf/NaN.
+
+    Preserves native `bfloat16` (used by Ideogram 4.6, Flux, Qwen-Image, Z-Image) and automatically
+    upgrades `float16` to `bfloat16` if any finite entry exceeds `32768.0` (avoiding FP16 > 65504 Inf!).
+    """
+    if orig_dtype == torch.bfloat16:
+        return torch.bfloat16
+    for t in tensors:
+        if t.numel() > 0:
+            mx = float(t.detach().abs().max().item())
+            if not math.isfinite(mx) or mx > 32768.0:
+                return torch.bfloat16
+    return torch.float16
 
 _TRAJECTORY_PROTECTED_TOKENS = (
     "adaln_proj",
@@ -275,9 +318,9 @@ def run_pass1_streaming_analysis(
     for comfy_key, items in grouped_ops.items():
         if not items:
             continue
-        # Offload large-rank (e.g. DaSiWa r128 on 5376x5376) Pass-1 Gram matmuls to GPU ONCE per layer!
+        # Offload Pass-1 Gram matmuls to ComfyUI's GPU for all real layers (>= 16k elems, incl. r8/r16 2-LoRA stacks!)
         max_elems = max(int(it.A.numel()) + int(it.B.numel()) for it in items)
-        p1_dev = torch.device("cuda") if (has_cuda and max_elems >= 262_144) else torch.device("cpu")
+        p1_dev = resolve_compute_device(max_elems, min_elems_for_gpu=16_384)
 
         # Move each LoRA's (A, B) onto p1_dev ONCE (transferring native fp16 over PCIe -> float32 on GPU!)
         layer_A: list[torch.Tensor] = [it.A.detach().to(device=p1_dev).float() for it in items]
@@ -689,15 +732,29 @@ def compute_weight_anisotropic_profiles(
     Streams the single layer weight onto `work_device` (GPU if available) so FP8/INT8/BF16
     dequantization + RMS takes ~0.15 ms/layer instead of 200+ ms on CPU, and immediately drops
     the temporary copy! Returns `(w_row_prof [out], w_col_prof [in])` on `work_device` float32.
+    Skips raw non-floating integer/GGUF weights, ConvRot-rotated quantized layouts, and any
+    non-finite outputs so anisotropic alignment can NEVER inject NaN/Inf into LoRA weights!
     """
     if target_weight is None or getattr(target_weight, "is_meta", False):
         return None
     dev = work_device if work_device is not None else torch.device("cpu")
     try:
-        if hasattr(target_weight, "dequantize") and callable(target_weight.dequantize):
-            # Move quantized tensor to GPU first if possible so dequantization runs on CUDA!
+        # Skip ConvRot / Hadamard-rotated quantized layouts and GGUF GGMLTensor raw packed bytes
+        layout_obj = getattr(target_weight, "_layout_type", None) or getattr(target_weight, "layout_type", None)
+        if layout_obj is not None and "convrot" in str(layout_obj).lower():
+            return None
+        if hasattr(target_weight, "tensor_type"):
+            return None
+
+        is_custom_quant = (
+            hasattr(target_weight, "dequantize")
+            and callable(target_weight.dequantize)
+            and (type(target_weight) is not torch.Tensor or getattr(target_weight, "is_quantized", False))
+        )
+        if is_custom_quant:
+            # Move quantized tensor to GPU first if possible so dequantization runs on GPU!
             w_tmp = target_weight
-            if dev.type == "cuda":
+            if dev.type != "cpu":
                 try:
                     w_tmp = target_weight.to(device=dev)
                 except Exception:
@@ -706,15 +763,18 @@ def compute_weight_anisotropic_profiles(
             if wf.device != dev:
                 wf = wf.to(device=dev)
         elif isinstance(target_weight, torch.Tensor):
+            # Reject raw packed integer tensors (int8 / uint8 without a real QuantizedTensor wrapper)
+            if not target_weight.is_floating_point():
+                return None
             wf = target_weight.detach()
             if wf.ndim != 2:
                 return None
-            if dev.type == "cuda":
+            if dev.type != "cpu":
                 wf = wf.to(device=dev)
         else:
             return None
 
-        if wf.ndim != 2:
+        if wf.ndim != 2 or not wf.is_floating_point():
             return None
 
         # On CPU-only hosts with huge weights (>4M elems), use strided subsampling for <1 ms RMS estimate
@@ -725,13 +785,29 @@ def compute_weight_anisotropic_profiles(
             w_col_rms = wf[::row_step, :].float().square().mean(dim=0).sqrt()
         else:
             wf_f = wf.float()
+            if not torch.isfinite(wf_f).all():
+                del wf_f, wf
+                return None
             w_row_rms = wf_f.square().mean(dim=1).sqrt()
             w_col_rms = wf_f.square().mean(dim=0).sqrt()
             del wf_f
 
-        w_row_prof = w_row_rms / w_row_rms.mean().clamp(min=1e-6)
-        w_col_prof = w_col_rms / w_col_rms.mean().clamp(min=1e-6)
+        row_mean = w_row_rms.mean()
+        col_mean = w_col_rms.mean()
+        if not (
+            torch.isfinite(w_row_rms).all()
+            and torch.isfinite(w_col_rms).all()
+            and float(row_mean.item()) > 1e-8
+            and float(col_mean.item()) > 1e-8
+        ):
+            del wf
+            return None
+
+        w_row_prof = w_row_rms / row_mean.clamp(min=1e-6)
+        w_col_prof = w_col_rms / col_mean.clamp(min=1e-6)
         del wf
+        if not (torch.isfinite(w_row_prof).all() and torch.isfinite(w_col_prof).all()):
+            return None
         return w_row_prof, w_col_prof
     except Exception:
         return None
@@ -879,10 +955,18 @@ def _spectral_norm_from_grams(gb: torch.Tensor, ga: torch.Tensor, iters: int = 1
     if r == 1:
         return float((gb[0, 0] * ga[0, 0]).clamp(min=0.0).sqrt().item())
 
+    # Scale-normalize Gram matrices so extreme values can never overflow float32 during power iteration
+    sb = float(gb.abs().max().item())
+    sa = float(ga.abs().max().item())
+    if not (math.isfinite(sb) and math.isfinite(sa)) or sb < 1e-18 or sa < 1e-18:
+        return 0.0
+    gb_n = gb / sb
+    ga_n = ga / sa
+
     # Deterministic 4-column seed spanning diagonal-energy + orthogonal basis (zero GPU-CPU syncs!)
     k = min(4, r)
     v = torch.zeros((r, k), device=gb.device, dtype=gb.dtype)
-    diag_e = (gb.diagonal().clamp(min=0.0) * ga.diagonal().clamp(min=0.0)).sqrt()
+    diag_e = (gb_n.diagonal().clamp(min=0.0) * ga_n.diagonal().clamp(min=0.0)).sqrt()
     v[:, 0] = diag_e + 1e-6
     idx = torch.arange(r, device=gb.device)
     for c in range(1, k):
@@ -890,18 +974,19 @@ def _spectral_norm_from_grams(gb: torch.Tensor, ga: torch.Tensor, iters: int = 1
         v[:, c] = torch.where(((idx + c) % k) == 0, 1.0, -0.35)
     v = v / v.norm(dim=0, keepdim=True).clamp(min=1e-12)
 
-    # Power iteration on M = G_B @ G_A (zero CPU-GPU syncs inside loop!)
+    # Power iteration on M = G_B_n @ G_A_n (zero CPU-GPU syncs inside loop!)
     for _ in range(iters):
-        w = gb @ (ga @ v)
+        w = gb_n @ (ga_n @ v)
         v = w / w.norm(dim=0, keepdim=True).clamp(min=1e-12)
 
     # Exact Rayleigh quotient: ||B (A A^T v)||^2 / ||A^T v||^2 = (u^T G_B u) / (v^T G_A v) <= sigma_max^2
-    u = ga @ v
-    w = gb @ u
+    u = ga_n @ v
+    w = gb_n @ u
     num = (u * w).sum(dim=0)
     den = (v * u).sum(dim=0).clamp(min=1e-12)
     lam_max = (num / den).max().clamp(min=0.0)
-    return float(lam_max.sqrt().item())
+    out_val = float(lam_max.sqrt().item()) * math.sqrt(sb * sa)
+    return out_val if math.isfinite(out_val) else 0.0
 
 
 def compute_combined_spectral_norm(
@@ -1051,7 +1136,7 @@ def execute_pass2_streaming_decollision(
         if attn_protected:
             counters["attn_motion_preserved"] += 1
         layer_elems = int(items[0].B.shape[0]) * int(items[0].A.shape[1])
-        work_device = torch.device("cuda") if (has_cuda and layer_elems >= 262_144) else torch.device("cpu")
+        work_device = resolve_compute_device(layer_elems, min_elems_for_gpu=16_384)
 
         # Lookup or compute target weight anisotropic RMS profile ONCE per layer (cached by model_fingerprint!)
         precomputed_aniso = None
@@ -1197,8 +1282,22 @@ def execute_pass2_streaming_decollision(
             counters["spectral_capped"] += 1
 
         for it, (Af, Bf, sc) in zip(scaled_items, final_factors):
-            if abs(sc) < 1e-8:
+            if not math.isfinite(sc) or abs(sc) < 1e-8:
                 continue
+            # Ironclad Stage-2 finite guard: never emit NaN/Inf into live hooks or exported LoRAs!
+            if not (torch.isfinite(Af).all() and torch.isfinite(Bf).all()):
+                logging.warning(
+                    "[UniversalLoRAHub] Non-finite tensor detected on %s (%s); falling back to clean source weights.",
+                    comfy_key,
+                    it.lora_name,
+                )
+                Af = it.A.detach().float()
+                Bf = it.B.detach().float()
+                sc = it.effective_scale
+                if not (torch.isfinite(Af).all() and torch.isfinite(Bf).all()):
+                    continue
+
+            out_dtype = safe_storage_dtype(it.B.dtype if it.B.dtype == torch.bfloat16 else it.A.dtype, Af, Bf)
             processed_ops.append(
                 LayerOpItem(
                     lora_index=it.lora_index,
@@ -1207,9 +1306,9 @@ def execute_pass2_streaming_decollision(
                     comfy_weight_key=it.comfy_weight_key,
                     module_path=it.module_path,
                     offset=it.offset,
-                    # Cast to fp16 on GPU FIRST so PCIe transfers half the bytes!
-                    A=Af.detach().to(dtype=torch.float16).cpu().contiguous(),
-                    B=Bf.detach().to(dtype=torch.float16).cpu().contiguous(),
+                    # Cast to native bfloat16/float16 on GPU FIRST so PCIe transfers half the bytes with zero overflow!
+                    A=Af.detach().to(dtype=out_dtype).cpu().contiguous(),
+                    B=Bf.detach().to(dtype=out_dtype).cpu().contiguous(),
                     user_strength=it.user_strength,
                     alpha_scale=it.alpha_scale,
                     effective_scale=sc,
